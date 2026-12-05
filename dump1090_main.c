@@ -141,5 +141,9 @@ int main(int argc, char **argv) {
         }
     }
 
-    return dump1090Run();
+    /* dump1090Run() returns -1 when the decoder could not start (e.g.
+     * no RTLSDR device, missing --ifile file, TCP port already in use);
+     * map that to the usual exit status 1 of the standalone program. */
+    int rc = dump1090Run();
+    return rc < 0 ? 1 : rc;
 }

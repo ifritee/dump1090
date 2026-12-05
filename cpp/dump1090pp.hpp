@@ -100,8 +100,18 @@ public:
         int cat247_interval_sec;    /* 0 disables (default 60). */
         int multicast_ttl;          /* For multicast destinations (default 1). */
 
-        /* Decoder setup. */
-        bool net_only;              /* Run without RTLSDR device / file (default true). */
+        /* Input source.  Exactly one is used, by priority:
+         *   1. input_file non-empty -- read I/Q samples from this file
+         *      ('-' = standard input), like the --ifile option;
+         *   2. use_device true     -- open the RTLSDR receiver (requires
+         *      a build with RTLSDR support);
+         *   3. net_only true (default) -- no local input, the decoder
+         *      listens on the raw input TCP port (default 30001).
+         * net_only = false without file/device is equivalent to
+         * use_device = true. */
+        bool use_device;          /* Open the RTLSDR receiver (default false). */
+        std::string input_file;   /* Read samples from this file (default ""). */
+        bool net_only;              /* No device / file, feed via TCP (default true). */
         bool enable_net;            /* TCP servers: raw in/out, SBS, HTTP (default true). */
         int net_ro_port;            /* 30002 */
         int net_ri_port;            /* 30001 */
@@ -131,6 +141,11 @@ public:
 
     bool isRunning() const { return running_; }
 
+    /* Result of the last decoder run: 0 = stopped normally (or is still
+     * running), -1 = the decoder could not start (e.g. no RTLSDR device,
+     * missing input file, a TCP port already in use by another process). */
+    int runResult() const { return run_result_; }
+
     /* Must be set before start(). */
     void configure(const Config& cfg) { cfg_ = cfg; }
     void setAsterixCallback(AsterixCallback cb);
@@ -155,6 +170,7 @@ private:
 
     std::thread* thread_ = nullptr;
     volatile bool running_ = false;
+    volatile int run_result_ = 0;
     long long s_cat21;
     long long s_cat23;
     long long s_cat247;

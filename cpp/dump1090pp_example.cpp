@@ -1,21 +1,23 @@
 /* dump1090pp_example.cpp -- demo of the C++ wrapper around dump1090.
  *
- * The program starts the decoder in "net only" mode (no RTLSDR hardware
- * needed) with the ASTERIX output enabled, then:
+ * The program starts the decoder with the ASTERIX output enabled, then:
  *
  *   - prints every ASTERIX block it produces; Cat 021 records are decoded
  *     by a small built-in parser and shown as a readable target report,
  *   - prints the tracked aircraft list about once a second,
- *   - after N seconds (default 15, or the value of argv[1]) it stops the
- *     decoder cleanly and prints a summary.
+ *   - after N seconds (default 30, or the value of the trailing numeric
+ *     argument) it stops the decoder cleanly and prints a summary.
  *
- * Feed it Mode S messages on TCP port 30001 (raw input, one "*HEX;" per
- * line), e.g.:
+ * The input source is chosen with the usual dump1090-like options:
  *
- *   ./dump1090pp 30 &
- *   tools/asterix_test.py --feed-only
+ *   ./dump1090pp --device ...      read from the RTLSDR receiver
+ *   ./dump1090pp --ifile FILE ...  read I/Q samples from a file
+ *   ./dump1090pp [options] 30 &    net-only mode (default): feed Mode S
+ *                                  messages to the raw input TCP port
+ *                                  30001, one "*HEX;" per line, e.g. with
+ *                                  tools/asterix_test.py --feed-only
  *
- * or simply point the decoder at an RTLSDR receiver (set net_only=false).
+ * See --help for the full option list.
  *
  * Copyright (C) 2012 by Salvatore Sanfilippo <antirez@gmail.com>
  * C++ wrapper demo: BSD licensed as the original dump1090, see LICENSE.
@@ -200,19 +202,114 @@ bool parseCat21(const unsigned char* d, int len, Cat21& c) {
 static volatile sig_atomic_t g_stop = 0;
 static void onSigInt(int) { g_stop = 1; }
 
+static void usage(void) {
+    std::printf(
+    "Usage: dump1090pp [options] [seconds]\n\n"
+    "Runs the dump1090 decoder in-process, prints every ASTERIX block it\n"
+    "produces (Cat 021 is decoded by a small built-in parser) and shows the\n"
+    "tracked aircraft list about once a second.\n\n"
+    "Input source (default: --net-only):\n"
+    "  --net-only             no local input: feed Mode S messages to the raw\n"
+    "                         input TCP port, one '*HEX;' message per line\n"
+    "  --device               read from the RTLSDR receiver (needs a build\n"
+    "                         with RTLSDR support)\n"
+    "  --ifile <file>         read I/Q samples from a file ('-' = stdin)\n\n"
+    "ASTERIX output (default: UDP 127.0.0.1:61021):\n"
+    "  --asterix-out <h:p>    UDP destination; 'none' disables the UDP output\n"
+    "  --asterix-sac <n>      System Area Code (default 0)\n"
+    "  --asterix-sic <n>      System Identification Code (default 1)\n"
+    "  --asterix-cat23 <sec>  Cat 023 interval, 0 = off (default 5)\n"
+    "  --asterix-cat247 <sec> Cat 247 interval, 0 = off (default 60)\n"
+    "  --asterix-ttl <n>      multicast TTL (default 1)\n\n"
+    "TCP services (default: on):\n"
+    "  --no-net               disable the TCP ports (except in --net-only)\n"
+    "  --net-ro-port <n>      raw output port        (default 30002)\n"
+    "  --net-ri-port <n>      raw input port        (default 30001)\n"
+    "  --net-sbs-port <n>     Basestation output port (default 30003)\n"
+    "  --net-http-port <n>    HTTP port             (default 8080)\n\n"
+    "Other:\n"
+    "  --verbose              print every decoded Mode S message\n"
+    "  --help                 this help\n"
+    "  seconds                run duration, 0 = until Ctrl+C (default 30)\n\n"
+    "Examples:\n"
+    "  ./dump1090pp --device --asterix-out 127.0.0.1:61021 --asterix-sic 1\n"
+    "  ./dump1090pp 60 &\n"
+    "     python3 tools/asterix_test.py --feed-only   # feed TCP port 30001\n");
+}
+
 int main(int argc, char** argv) {
-    int runSeconds = (argc > 1) ? std::atoi(argv[1]) : 15;
+    Dump1090::Config cfg;
+    int runSeconds = 30;
+    bool netOnly = true;      /* The default input mode. */
+    bool verbose = false;
+
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        const char* val = (i + 1 < argc) ? argv[i + 1] : NULL;
+
+        if (a == "--help" || a == "-h") {
+            usage();
+            return 0;
+        } else if (a == "--net-only") {
+            netOnly = true;
+        } else if (a == "--device") {
+            netOnly = false;
+            cfg.use_device = true;
+        } else if (a == "--ifile" && val) {
+            i++;
+            netOnly = false;
+            cfg.input_file = val;
+        } else if (a == "--asterix-out" && val) {
+            i++;
+            cfg.asterix_out = (std::string(val) == "none") ? "" : val;
+        } else if (a == "--asterix-sac" && val) {
+            i++;
+            cfg.sac = std::atoi(val);
+        } else if (a == "--asterix-sic" && val) {
+            i++;
+            cfg.sic = std::atoi(val);
+        } else if (a == "--asterix-cat23" && val) {
+            i++;
+            cfg.cat23_interval_sec = std::atoi(val);
+        } else if (a == "--asterix-cat247" && val) {
+            i++;
+            cfg.cat247_interval_sec = std::atoi(val);
+        } else if (a == "--asterix-ttl" && val) {
+            i++;
+            cfg.multicast_ttl = std::atoi(val);
+        } else if (a == "--net") {
+            cfg.enable_net = true;
+        } else if (a == "--no-net") {
+            cfg.enable_net = false;
+        } else if (a == "--net-ro-port" && val) {
+            i++;
+            cfg.net_ro_port = std::atoi(val);
+        } else if (a == "--net-ri-port" && val) {
+            i++;
+            cfg.net_ri_port = std::atoi(val);
+        } else if (a == "--net-sbs-port" && val) {
+            i++;
+            cfg.net_sbs_port = std::atoi(val);
+        } else if (a == "--net-http-port" && val) {
+            i++;
+            cfg.net_http_port = std::atoi(val);
+        } else if (a == "--verbose") {
+            verbose = true;
+        } else if (!a.empty() && a[0] != '-' &&
+                   a.find_first_not_of("0123456789") == std::string::npos) {
+            runSeconds = std::atoi(a.c_str());
+        } else {
+            std::fprintf(stderr, "Unknown or incomplete option '%s'.\n\n",
+                         a.c_str());
+            usage();
+            return 1;
+        }
+    }
+
+    cfg.net_only = netOnly;
+    cfg.quiet = !verbose;
 
     Dump1090 decoder;
-
-    Dump1090::Config cfg;
-    cfg.sac = 0;
-    cfg.sic = 1;
-    cfg.asterix_out = "127.0.0.1:61021";  /* Set to "" to disable UDP. */
-    cfg.cat23_interval_sec = 2;
-    cfg.cat247_interval_sec = 2;
-    cfg.net_only = true;   /* No RTLSDR needed: feed via TCP port 30001. */
-    cfg.enable_net = true;
     decoder.configure(cfg);
 
     decoder.setAsterixCallback([](const AsterixPacket& pkt) {
@@ -259,17 +356,65 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "failed to start dump1090: %s\n", err.c_str());
         return 1;
     }
-    std::printf("dump1090pp demo running for %d seconds.\n"
-                "  - feed Mode S messages to TCP 127.0.0.1:30001, e.g.:\n"
-                "      python3 tools/asterix_test.py --feed-only\n"
-                "  - the same ASTERIX blocks are sent to UDP 127.0.0.1:61021\n",
-                runSeconds);
 
-    for (int i = 0; i < runSeconds * 10 && !g_stop; i++)
+    /* Say clearly where the decoder takes its data from: the classic
+     * confusion is "periodic Cat 023/247 but zero aircraft", which simply
+     * means no Mode S messages reach the decoder. */
+    std::printf("dump1090pp demo, running for %s (Ctrl+C to stop).\n",
+                runSeconds ? "the given number of seconds" : "ever");
+    std::printf("  input  : ");
+    if (!cfg.input_file.empty())
+        std::printf("I/Q samples from file '%s'\n", cfg.input_file.c_str());
+    else if (cfg.use_device)
+        std::printf("RTLSDR receiver\n");
+    else
+        std::printf("TCP raw input port %d, one Mode S message '*HEX;' "
+                    "per line\n", cfg.net_ri_port);
+    if (cfg.net_only) {
+        std::printf("  feed it e.g. with: python3 tools/asterix_test.py "
+                    "--feed-only\n");
+        std::printf("             or:    echo '*8D40621D58C804...;' | nc "
+                    "127.0.0.1 %d\n", cfg.net_ri_port);
+    }
+    if (!cfg.asterix_out.empty())
+        std::printf("  asterix: UDP %s (SAC %d, SIC %d), cat23 %ds, "
+                    "cat247 %ds\n", cfg.asterix_out.c_str(), cfg.sac,
+                    cfg.sic, cfg.cat23_interval_sec,
+                    cfg.cat247_interval_sec);
+    else
+        std::printf("  asterix: callback only (no UDP output)\n");
+    if (cfg.net_only || cfg.enable_net)
+        std::printf("  tcp    : in %d, out %d, SBS %d, HTTP %d\n",
+                    cfg.net_ri_port, cfg.net_ro_port, cfg.net_sbs_port,
+                    cfg.net_http_port);
+    else
+        std::printf("  tcp    : disabled\n");
+    std::fflush(stdout);   /* Keep the banner ahead of any decoder output. */
+
+    /* Wait for the requested duration, but exit earlier when the decoder
+     * itself dies (e.g. no RTLSDR device found, TCP port already in use). */
+    bool hinted = false;
+    for (int i = 0; (runSeconds == 0 || i < runSeconds * 10) && !g_stop; i++) {
+        if (!decoder.isRunning()) break;
+        if (!hinted && cfg.net_only && i > 50 && decoder.cat21Sent() == 0) {
+            hinted = true;
+            std::printf("-- hint: no Mode S messages received on TCP port %d "
+                        "after %d s.\n", cfg.net_ri_port, i / 10);
+            std::printf("   connect a data source to this port (one "
+                        "'*HEX;' per line), or restart\n");
+            std::printf("   this demo with --device to read from an RTLSDR "
+                        "receiver.\n");
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
 
     decoder.requestStop();
     decoder.waitForStop(std::chrono::milliseconds(3000));
+    if (decoder.runResult() != 0) {
+        std::fprintf(stderr, "dump1090pp: the decoder exited with an error, "
+                             "see the messages above.\n");
+        return 1;
+    }
     std::printf("stopped: Cat21=%lld Cat23=%lld Cat247=%lld blocks\n",
                 decoder.cat21Sent(), decoder.cat23Sent(),
                 decoder.cat247Sent());

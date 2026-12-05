@@ -295,7 +295,10 @@ struct errorinfo {
 /* Run the whole decoder (everything main() does after option parsing).
  * Returns when dump1090RequestExit() is called or the input ends.
  * Configure the decoder by writing the Modes fields directly before
- * calling this function (modesInitConfig() provides sane defaults). */
+ * calling this function (modesInitConfig() provides sane defaults).
+ * Returns 0 on a clean stop, -1 when the decoder could not start
+ * (e.g. no RTLSDR device, missing input file, TCP port already in use);
+ * it never calls exit(), so embedding processes keep running. */
 int dump1090Run(void);
 
 /* Request termination of a dump1090Run() loop started elsewhere. */

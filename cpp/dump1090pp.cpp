@@ -51,7 +51,7 @@ Dump1090::Config::Config()
       net_http_port(8080), check_crc(true), quiet(true) {}
 
 Dump1090::Dump1090()
-    : running_(false), s_cat21(0), s_cat23(0), s_cat247(0),
+    : running_(false), run_result_(0), s_cat21(0), s_cat23(0), s_cat247(0),
       last_aircraft_cb_ms_(0) {}
 
 Dump1090::~Dump1090() {
@@ -142,8 +142,10 @@ bool Dump1090::start(std::string* err) {
     }
 
     char* previous_out = Modes.asterix_out;
+    char* previous_file = Modes.filename;
     modesInitConfig();   /* Sane defaults. */
     std::free(previous_out);
+    std::free(previous_file);   /* Our copy, when start() was called before. */
 
     Modes.asterix_sac = cfg_.sac;
     Modes.asterix_sic = cfg_.sic;
@@ -164,8 +166,23 @@ bool Dump1090::start(std::string* err) {
 
     Modes.check_crc = cfg_.check_crc ? 1 : 0;
     Modes.quiet = cfg_.quiet ? 1 : 0;
+
+    /* Input source, by priority: file, RTLSDR device, network-only.
+     * (see the comments in dump1090pp.hpp). */
     Modes.net = cfg_.enable_net ? 1 : 0;
-    Modes.net_only = cfg_.net_only ? 1 : 0;
+    Modes.net_only = 0;
+    if (!cfg_.input_file.empty()) {
+        std::size_t n = cfg_.input_file.size();
+        char* file = static_cast<char*>(std::malloc(n + 1));
+        if (file == nullptr) {
+            if (err) *err = "out of memory";
+            return false;
+        }
+        std::memcpy(file, cfg_.input_file.c_str(), n + 1);
+        Modes.filename = file;
+    } else if (!cfg_.use_device) {
+        Modes.net_only = cfg_.net_only ? 1 : 0;
+    }
     if (Modes.net_only) Modes.net = 1;
 
     modesNetServices[MODES_NET_SERVICE_RAWO].port = cfg_.net_ro_port;
@@ -174,12 +191,13 @@ bool Dump1090::start(std::string* err) {
     modesNetServices[MODES_NET_SERVICE_HTTP].port = cfg_.net_http_port;
 
     s_cat21 = s_cat23 = s_cat247 = 0;
+    run_result_ = 0;
     asterixSetPacketHook(&Dump1090::asterixHookTrampoline, this);
     dump1090SetLoopHook(&Dump1090::loopHookTrampoline, this);
 
     running_ = true;
     thread_ = new std::thread([this]() {
-        dump1090Run();
+        run_result_ = dump1090Run();
         running_ = false;
     });
     return true;

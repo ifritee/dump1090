@@ -181,21 +181,24 @@ void modesInit(void) {
 
 /* =============================== RTLSDR handling ========================== */
 
-void modesInitRTLSDR(void) {
+/* Returns 0 on success, -1 on failure (no device / cannot open it).
+ * Note: does not call exit() so that library users (see cpp/) keep
+ * running their own process. */
+int modesInitRTLSDR(void) {
     int j;
     int device_count;
 #ifdef NO_RTLSDR
     MODES_NOTUSED(j); MODES_NOTUSED(device_count);
     fprintf(stderr, "This build of dump1090 has no RTLSDR support "
                     "(built with NO_RTLSDR). Use --net-only or --ifile.\n");
-    exit(1);
+    return -1;
 #else
     char vendor[256], product[256], serial[256];
 
     device_count = rtlsdr_get_device_count();
     if (!device_count) {
         fprintf(stderr, "No supported RTLSDR devices found.\n");
-        exit(1);
+        return -1;
     }
 
     fprintf(stderr, "Found %d device(s):\n", device_count);
@@ -208,7 +211,7 @@ void modesInitRTLSDR(void) {
     if (rtlsdr_open(&Modes.dev, Modes.dev_index) < 0) {
         fprintf(stderr, "Error opening the RTLSDR device: %s\n",
             strerror(errno));
-        exit(1);
+        return -1;
     }
 
     /* Set gain, frequency, sample rate, and reset the device. */
@@ -237,6 +240,7 @@ void modesInitRTLSDR(void) {
     fprintf(stderr, "Gain reported by device: %.2f\n",
         rtlsdr_get_tuner_gain(Modes.dev)/10.0);
 #endif /* NO_RTLSDR */
+    return 0;
 }
 
 /* We use a thread reading data in background, while the main thread
@@ -2088,8 +2092,11 @@ struct modesNetService modesNetServices[MODES_NET_SERVICES_NUM] = {
     {"Basestation TCP output", &Modes.sbsos, MODES_NET_OUTPUT_SBS_PORT}
 };
 
-/* Networking "stack" initialization. */
-void modesInitNet(void) {
+/* Networking "stack" initialization.
+ * Returns 0 on success, -1 on failure (e.g. a listening port is already
+ * in use by another process).  Note: does not call exit() so that library
+ * users (see cpp/) keep running their own process. */
+int modesInitNet(void) {
     int j;
 
     memset(Modes.clients,0,sizeof(Modes.clients));
@@ -2102,13 +2109,14 @@ void modesInitNet(void) {
                 modesNetServices[j].port,
                 modesNetServices[j].descr,
                 strerror(errno));
-            exit(1);
+            return -1;
         }
         anetNonBlock(Modes.aneterr, s);
         *modesNetServices[j].socket = s;
     }
 
     signal(SIGPIPE, SIG_IGN);
+    return 0;
 }
 
 /* This function gets called from time to time when the decoding thread is
@@ -2702,16 +2710,16 @@ int dump1090Run(void) {
         if (!Modes.quiet)
             fprintf(stderr,"Net-only mode, no RTL device or file open.\n");
     } else if (Modes.filename == NULL) {
-        modesInitRTLSDR();
+        if (modesInitRTLSDR() == -1) return -1;
     } else {
         if (Modes.filename[0] == '-' && Modes.filename[1] == '\0') {
             Modes.fd = STDIN_FILENO;
         } else if ((Modes.fd = open(Modes.filename,O_RDONLY)) == -1) {
             perror("Opening data file");
-            exit(1);
+            return -1;
         }
     }
-    if (Modes.net) modesInitNet();
+    if (Modes.net && modesInitNet() == -1) return -1;
 
     /* Set up the ASTERIX output (no-op without --asterix-out). */
     asterixInit();
