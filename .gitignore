@@ -1,5 +1,7 @@
 *.o
 dump1090
+dump1090pp
+libdump1090.a
 testfiles/*.bin
 misc
 frames.js
