@@ -175,6 +175,11 @@ struct modesState {
     int hackrf_lna_gain;           /* --hackrf-lna, dB (default 32). */
     int hackrf_vga_gain;           /* --hackrf-vga, dB (default 30). */
     int hackrf_amp;                /* --hackrf-amp: ~11 dB RF amp. */
+    int hackrf_freq_offset;        /* --hackrf-offset, Hz (default 500000):
+                                      * LO offset tuning against the HackRF
+                                      * DC offset spike -- the signal is
+                                      * shifted back digitally (iq_dsp.h);
+                                      * 0 tunes the LO on the signal. */
 
     /* Networking */
     char aneterr[ANET_ERR_LEN];

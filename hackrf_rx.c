@@ -4,9 +4,22 @@
  * of 8-bit unsigned interleaved I/Q centred on 1090 MHz (see
  * MODES_DEFAULT_RATE and computeMagnitudeVector()).  The HackRF
  * delivers exactly 2 Msamples/s (its minimum rate) of 8-bit SIGNED
- * samples, so the only conversion needed is a +128 offset -- XOR 0x80
- * on every byte -- and the stream feeds the very same decoder path
- * used by the RTLSDR callback and --ifile.
+ * samples, so with the default configuration the only conversion
+ * needed is a +128 offset -- XOR 0x80 on every byte -- and the stream
+ * feeds the very same decoder path used by the RTLSDR callback and
+ * --ifile.
+ *
+ * The one HackRF-specific problem is the DC offset: it is a zero-IF
+ * (direct conversion) receiver, so its DC offset spike sits exactly at
+ * the tuned frequency.  Tuning the LO straight on 1090 MHz would put
+ * that spike in the middle of the ADS-B spectrum.  By default the LO
+ * is therefore tuned Modes.hackrf_freq_offset away (default +500 kHz)
+ * and every sample goes through the iq_dsp.h chain -- a DC blocker
+ * that removes the spike while it still sits at 0 Hz, then a complex
+ * rotator that moves the signal back to 0 Hz -- before the usual
+ * signed->unsigned conversion.  This is the "offset tuning" the
+ * HackRF documentation recommends; --hackrf-offset 0 disables it and
+ * tunes the LO directly on the signal.
  *
  * The code is compiled only when the Makefile finds libhackrf
  * (-DHAVE_HACKRF; disable with NOHACKRF=1).  Selected with
@@ -56,6 +69,7 @@
 
 #include "dump1090.h"
 #include "hackrf_rx.h"
+#include "iq_dsp.h"
 
 #ifdef HAVE_HACKRF
 #include <libhackrf/hackrf.h>
@@ -63,10 +77,17 @@
 static hackrf_device *hackrf_dev = NULL;
 static int hackrf_lib_inited = 0;
 
+/* Offset tuning state (see iq_dsp.h); initialized by modesInitHackRF()
+ * and persisting across the libhackrf transfer callbacks. */
+static struct iqDsp hackrf_dsp;
+
 /* libhackrf calls this on its own transfer thread -- exactly the role
  * rtlsdr_read_async() has for the RTLSDR path.  'transfer->buffer'
- * holds interleaved SIGNED 8-bit I/Q samples; XOR 0x80 (+128 mod 256)
- * turns them into the unsigned RTLSDR convention in place. */
+ * holds interleaved SIGNED 8-bit I/Q samples.  With offset tuning
+ * enabled every pair first passes through the DC blocker + rotator
+ * chain (which returns signed samples centred back on the signal);
+ * the +128 offset (XOR 0x80 byte-wise) turns them into the unsigned
+ * RTLSDR convention in place either way. */
 static int hackrfRxCallback(hackrf_transfer *t) {
     unsigned char *p = t->buffer;
     int len = t->valid_length;
@@ -74,7 +95,18 @@ static int hackrfRxCallback(hackrf_transfer *t) {
 
     if (Modes.exit) return 1;   /* Tell libhackrf to stop the stream. */
 
-    for (j = 0; j < len; j++) p[j] ^= 0x80;
+    if (Modes.hackrf_freq_offset) {
+        for (j = 0; j + 1 < len; j += 2) {
+            int i, q;
+            iqDspProcess(&hackrf_dsp,
+                (int)(signed char)p[j], (int)(signed char)p[j+1], &i, &q);
+            p[j] = (unsigned char)(i + 128);
+            p[j+1] = (unsigned char)(q + 128);
+        }
+        for (; j < len; j++) p[j] ^= 0x80;   /* Trailing odd byte. */
+    } else {
+        for (j = 0; j < len; j++) p[j] ^= 0x80;
+    }
 
     modesDeviceCallback(p, len, NULL);
     return 0;
@@ -94,6 +126,19 @@ static int snapGain(int db, int max, int step) {
 
 int modesInitHackRF(void) {
     int result, lna, vga;
+    int64_t lo;
+
+    /* The offset must keep the signal well inside the sampled band:
+     * |offset| is checked against the Nyquist limit; in practice stay
+     * in the 300-600 kHz range (see README_RU.md, section 4.1). */
+    if (Modes.hackrf_freq_offset <= -MODES_DEFAULT_RATE/2 ||
+        Modes.hackrf_freq_offset >= MODES_DEFAULT_RATE/2) {
+        fprintf(stderr, "HackRF: --hackrf-offset %d Hz is out of range;"
+                        " use a value between -900000 and 900000 Hz"
+                        " (500000 recommended, 0 disables).\n",
+            Modes.hackrf_freq_offset);
+        return -1;
+    }
 
     if (!hackrf_lib_inited) {
         result = hackrf_init();
@@ -119,8 +164,18 @@ int modesInitHackRF(void) {
      * filter (1.75 MHz, enough for the ~1.3 MHz wide ADS-B pulses). */
     result = hackrf_set_sample_rate(hackrf_dev, MODES_DEFAULT_RATE);
     if (result != HACKRF_SUCCESS) goto failed;
-    result = hackrf_set_freq(hackrf_dev, (uint64_t) Modes.freq);
+
+    /* Keep the LO away from the signal: a zero-IF receiver puts its
+     * DC offset spike exactly on the tuned frequency, so with the LO on
+     * 1090 MHz the spike would sit in the middle of the ADS-B
+     * spectrum.  The signal is moved back to the centre digitally
+     * (iq_dsp.h) in the receive callback. */
+    lo = (int64_t)Modes.freq + (int64_t)Modes.hackrf_freq_offset;
+    result = hackrf_set_freq(hackrf_dev, (uint64_t)lo);
     if (result != HACKRF_SUCCESS) goto failed;
+
+    if (Modes.hackrf_freq_offset)
+        iqDspInit(&hackrf_dsp, Modes.hackrf_freq_offset, MODES_DEFAULT_RATE);
 
     lna = snapGain(Modes.hackrf_lna_gain, 40, 8);
     vga = snapGain(Modes.hackrf_vga_gain, 62, 2);
@@ -136,10 +191,20 @@ int modesInitHackRF(void) {
     result = hackrf_start_rx(hackrf_dev, hackrfRxCallback, NULL);
     if (result != HACKRF_SUCCESS) goto failed;
 
-    fprintf(stderr, "HackRF: receiving at %.1f MHz, %d Msps, LNA %d dB, "
-                    "VGA %d dB, RF amp %s\n",
-        Modes.freq / 1000000.0, MODES_DEFAULT_RATE / 1000000, lna, vga,
-        Modes.hackrf_amp ? "on" : "off");
+    if (Modes.hackrf_freq_offset) {
+        fprintf(stderr, "HackRF: LO %.3f MHz (%+d kHz offset tuning,"
+                        " DC blocker + digital shift back to %.3f MHz),"
+                        " %d Msps, LNA %d dB, VGA %d dB, RF amp %s\n",
+            (double)lo / 1000000.0, Modes.hackrf_freq_offset / 1000,
+            Modes.freq / 1000000.0, MODES_DEFAULT_RATE / 1000000, lna, vga,
+            Modes.hackrf_amp ? "on" : "off");
+    } else {
+        fprintf(stderr, "HackRF: LO %.1f MHz (no offset: the DC spike sits"
+                        " on the signal), %d Msps, LNA %d dB, VGA %d dB,"
+                        " RF amp %s\n",
+            (double)lo / 1000000.0, MODES_DEFAULT_RATE / 1000000, lna, vga,
+            Modes.hackrf_amp ? "on" : "off");
+    }
     return 0;
 
 failed:

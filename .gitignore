@@ -3,6 +3,7 @@ dump1090
 dump1090pp
 libdump1090.a
 s8tou8
+iq_shift
 testfiles/*.bin
 misc
 frames.js

@@ -67,6 +67,8 @@ int main(int argc, char **argv) {
             Modes.hackrf_vga_gain = atof(argv[++j]);
         } else if (!strcmp(argv[j],"--hackrf-amp")) {
             Modes.hackrf_amp = 1;
+        } else if (!strcmp(argv[j],"--hackrf-offset") && more) {
+            Modes.hackrf_freq_offset = atoi(argv[++j]);
         } else if (!strcmp(argv[j],"--gain") && more) {
             Modes.gain = atof(argv[++j])*10; /* Gain is in tens of DBs */
         } else if (!strcmp(argv[j],"--enable-agc")) {

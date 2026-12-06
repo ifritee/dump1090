@@ -218,6 +218,8 @@ static void usage(void) {
     "  --lna <db>             HackRF LNA gain, 0-40 dB in 8 dB steps (default 32)\n"
     "  --vga <db>             HackRF VGA gain, 0-62 dB in 2 dB steps (default 30)\n"
     "  --amp                  enable the HackRF front-end RF amplifier\n"
+    "  --offset <hz>          HackRF LO offset tuning against the DC offset\n"
+    "                         spike (default 500000; 0 = LO on the signal)\n"
     "  --ifile <file>         read I/Q samples from a file ('-' = stdin)\n\n"
     "ASTERIX output (default: UDP 127.0.0.1:61021):\n"
     "  --asterix-out <h:p>    UDP destination; 'none' disables the UDP output\n"
@@ -273,6 +275,9 @@ int main(int argc, char** argv) {
             cfg.hackrf_vga_db = std::atoi(val);
         } else if (a == "--amp") {
             cfg.hackrf_amp = true;
+        } else if (a == "--offset" && val) {
+            i++;
+            cfg.hackrf_offset_hz = std::atoi(val);
         } else if (a == "--ifile" && val) {
             i++;
             netOnly = false;

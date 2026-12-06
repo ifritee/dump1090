@@ -53,6 +53,7 @@ Dump1090::Config::Config()
     hackrf_lna_db = 32;
     hackrf_vga_db = 30;
     hackrf_amp = false;
+    hackrf_offset_hz = 500000;   /* DC spike workaround (iq_dsp.h). */
 }
 
 Dump1090::Dump1090()
@@ -187,6 +188,7 @@ bool Dump1090::start(std::string* err) {
     Modes.hackrf_lna_gain = cfg_.hackrf_lna_db;
     Modes.hackrf_vga_gain = cfg_.hackrf_vga_db;
     Modes.hackrf_amp = cfg_.hackrf_amp ? 1 : 0;
+    Modes.hackrf_freq_offset = cfg_.hackrf_offset_hz;
 
     /* Input source, by priority: file, receiver, network-only.
      * (see the comments in dump1090pp.hpp). */

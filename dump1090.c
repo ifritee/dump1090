@@ -115,6 +115,7 @@ void modesInitConfig(void) {
     Modes.hackrf_lna_gain = 32;
     Modes.hackrf_vga_gain = 30;
     Modes.hackrf_amp = 0;
+    Modes.hackrf_freq_offset = 500000;   /* DC spike workaround. */
 
     /* ASTERIX output defaults (implemented in asterix.c). */
     Modes.asterix_out = NULL;
@@ -2694,6 +2695,10 @@ void showHelp(void) {
 "--hackrf-lna <db>        HackRF LNA (IF) gain, 0-40 dB in 8 dB steps (default 32).\n"
 "--hackrf-vga <db>        HackRF baseband (VGA) gain, 0-62 dB in 2 dB steps (default 30).\n"
 "--hackrf-amp             Enable the HackRF front-end RF amplifier (~11 dB).\n"
+"--hackrf-offset <hz>     Tune the LO this far away from the signal (default\n"
+"                         500000) and undo it digitally: keeps the HackRF DC\n"
+"                         offset spike off the ADS-B spectrum. 0 = LO directly\n"
+"                         on 1090 MHz.\n"
 #endif
 
 "--gain <db>              Set gain (default: max gain. Use -100 for auto-gain).\n"

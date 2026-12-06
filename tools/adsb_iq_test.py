@@ -23,12 +23,28 @@ Runs performed:
   4. ./dump1090 --device-type hackrf      (must fail cleanly: no device
                                            attached to the test machine)
   5. ./dump1090 --device-type bogus       (CLI rejects unknown types)
+  6. ./iq_shift --shift 500000 < offset.s8 |
+     ./dump1090 --ifile -                 (offset tuning: the LO sits 500 kHz
+                                           above the signal like hackrf_rx.c
+                                           tunes it by default, the HackRF DC
+                                           spike rides the stream; iq_shift
+                                           removes the spike and shifts the
+                                           signal back -- all messages must
+                                           still decode)
+  7. ./s8tou8 < offset.s8 |
+     ./dump1090 --ifile -                 (the same capture WITHOUT the
+                                           correction: the DC spike corrupts
+                                           reception -- why offset tuning
+                                           needs its digital counterpart)
+  8. iq_shift --shift 0 --no-dc           (bit-identical to s8tou8 when the
+                                           DSP is disabled)
 
 Usage:
     python3 tools/adsb_iq_test.py [--keep]
 """
 
 import argparse
+import math
 import os
 import random
 import socket
@@ -51,6 +67,14 @@ PREAMBLE_CHIPS = [1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1]
 U8_FILE = "/tmp/adsb_iq_test.u8"
 S8_FILE = "/tmp/adsb_iq_test.s8"
 ROUNDS = 6             # Message rounds per aircraft.
+
+# Offset-tuning capture (see build_offset_capture): the LO is tuned
+# OFF_OFFSET above the signal, exactly what hackrf_rx.c does by default
+# (--hackrf-offset / iq_shift undo it digitally).
+OFF_S8_FILE = "/tmp/adsb_iq_test_off.s8"
+OFF_OFFSET = 500000    # +500 kHz: the --hackrf-offset default.
+OFF_AMP = 50           # Pulse amplitude (kept below the DC spike).
+DC_I0, DC_Q0 = 64, 18  # DC-offset spike (I/Q channels), with 1/f wander.
 
 
 def message_chips(msg):
@@ -85,6 +109,58 @@ def build_capture():
         f.write(u8)
     with open(S8_FILE, "wb") as f:          # HackRF convention: s8 = u8-128.
         f.write(bytes(b ^ 0x80 for b in u8))
+    return len(frames) * ROUNDS
+
+
+def build_offset_capture():
+    """Write the offset-tuning variant of the capture (signed only).
+
+    Simulates a HackRF tuned the way hackrf_rx.c tunes it by default:
+    the LO sits OFF_OFFSET above the signal, so the ADS-B pulses ride a
+    carrier rotating at -OFF_OFFSET, and the zero-IF DC offset spike
+    (with a slow 1/f-style wander, like on real hardware) sits at 0 Hz
+    -- away from the signal, but on the same stream.
+    """
+    rng = random.Random(20231206)
+    frames = []
+    for ac in (AC1, AC2):
+        frames.extend(build_aircraft_messages(ac))
+
+    out = bytearray()
+    n = 0
+    dci, dcq = float(DC_I0), float(DC_Q0)
+
+    def emit(chip):
+        nonlocal n, dci, dcq
+        if n % 3000 == 0:               # Slow DC wander, 1.5 ms steps.
+            dci = max(56.0, min(72.0, dci + rng.uniform(-6, 6)))
+            dcq = max(12.0, min(24.0, dcq + rng.uniform(-3, 3)))
+        if chip:
+            a = OFF_AMP + rng.randint(-2, 2)
+            ang = -2.0 * math.pi * OFF_OFFSET * n / RATE
+            i = dci + a * math.cos(ang) + rng.randint(-2, 2)
+            q = dcq + a * math.sin(ang) + rng.randint(-2, 2)
+        else:
+            i = dci + rng.randint(-2, 2)
+            q = dcq + rng.randint(-2, 2)
+        out.extend((max(-128, min(127, int(round(i)))) & 0xFF,
+                    max(-128, min(127, int(round(q)))) & 0xFF))
+        n += 1
+
+    for _ in range(2000):               # 1 ms of DC-only spike first, so
+        emit(0)                         # the blocker settles (like a
+                                        # receiver just switched on).
+    for _ in range(ROUNDS):
+        for msg in frames:
+            for chip in message_chips(msg):
+                emit(chip)
+            for _ in range(800):         # 400 us of silence.
+                emit(0)
+        for _ in range(20000):           # 10 ms between rounds.
+            emit(0)
+
+    with open(OFF_S8_FILE, "wb") as f:
+        f.write(out)
     return len(frames) * ROUNDS
 
 
@@ -162,6 +238,9 @@ def main():
     expected = build_capture()
     print(f"generated {U8_FILE} / {S8_FILE} "
           f"({expected} DF17 frames embedded)")
+    build_offset_capture()
+    print(f"generated {OFF_S8_FILE} (the same frames on a "
+          f"+{OFF_OFFSET // 1000} kHz LO offset, with a DC-offset spike)")
 
     # ---- run 1: unsigned file ------------------------------------------------
     # (--stats is deliberately NOT used: it suppresses useModesMessage(),
@@ -225,8 +304,53 @@ def main():
         failures.append("CLI rejects unknown device type")
         print(err)
 
+    # ---- run 6: offset tuning through iq_shift --------------------------------
+    port = 61034
+    rc, out, err, recv = run_and_collect(
+        ["sh", "-c",
+         f"./iq_shift --shift 500000 < {OFF_S8_FILE} | "
+         f"./dump1090 --ifile - --quiet --asterix-out 127.0.0.1:{port}"],
+        port)
+    print(f"\nrun 6: iq_shift --shift 500000 < offset.s8 | dump1090 --ifile -"
+          f"  (rc={rc}, {len(recv)} UDP datagrams)")
+    check_records(recv, expected, "offset", failures)
+
+    # ---- run 7: the same capture WITHOUT the correction -----------------------
+    port = 61035
+    rc, out, err, recv = run_and_collect(
+        ["sh", "-c",
+         f"./s8tou8 < {OFF_S8_FILE} | "
+         f"./dump1090 --ifile - --quiet --asterix-out 127.0.0.1:{port}"],
+        port)
+    cat21 = sum(1 for _, data in recv if data[0] == 21)
+    print(f"\nrun 7: s8tou8 < offset.s8, no correction  (rc={rc}, "
+          f"{cat21} Cat 021 of {expected})")
+    ok = cat21 < expected
+    print(("  OK  " if ok else "  FAIL") +
+          " the DC spike corrupts reception without the correction "
+          f"({cat21} < {expected}; run 6 decodes all {expected})")
+    if not ok:
+        failures.append("DC spike corrupts the offset capture")
+
+    # ---- run 8: iq_shift with the DSP disabled is a plain converter ----------
+    proc = subprocess.run(
+        ["sh", "-c",
+         f"./s8tou8 < {S8_FILE} > /tmp/adsb_iq_test_a.u8 && "
+         f"./iq_shift --shift 0 --no-dc < {S8_FILE} "
+         "> /tmp/adsb_iq_test_b.u8 && "
+         "cmp /tmp/adsb_iq_test_a.u8 /tmp/adsb_iq_test_b.u8"],
+        capture_output=True, timeout=60)
+    print(f"\nrun 8: iq_shift --shift 0 --no-dc == s8tou8  "
+          f"(rc={proc.returncode})")
+    print(("  OK  " if proc.returncode == 0 else "  FAIL") +
+          " bit-identical conversion with the DSP disabled")
+    if proc.returncode != 0:
+        failures.append("iq_shift plain conversion differs from s8tou8")
+        print(proc.stderr.decode(errors="replace"))
+
     if not args.keep:
-        for path in (U8_FILE, S8_FILE):
+        for path in (U8_FILE, S8_FILE, OFF_S8_FILE,
+                     "/tmp/adsb_iq_test_a.u8", "/tmp/adsb_iq_test_b.u8"):
             if os.path.exists(path):
                 os.unlink(path)
 

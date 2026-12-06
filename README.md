@@ -14,9 +14,13 @@ documentation in Russian: `README_RU.md`):
   number announcement (`--asterix-out 127.0.0.1:61021`).
 * **HackRF One / PortaPack input** in addition to RTLSDR (libhackrf,
   auto-detected at build time; `--device-type hackrf`), or feed it via
-  `tools/hackrf_feed.sh` (`hackrf_transfer | s8tou8 | dump1090 --ifile -`).
-  A PortaPack must be switched to HackRF mode first (run the HackRF
-  application on it, then replug USB).
+  `tools/hackrf_feed.sh` (`hackrf_transfer | iq_shift | dump1090 --ifile -`).
+  The HackRF is a zero-IF receiver, so by default its LO is tuned +500 kHz
+  away from 1090 MHz ("offset tuning", `--hackrf-offset`, change/disable
+  per receiver) and the DC offset spike is removed / the signal shifted
+  back digitally in iq_dsp.h -- the workaround the HackRF documentation
+  recommends.  A PortaPack must be switched to HackRF mode first (run the
+  HackRF application on it, then replug USB).
 * **C++11 wrapper** `cpp/dump1090pp.hpp` (class `dump1090::Dump1090`) to
   embed the decoder with ASTERIX and aircraft-list callbacks; demo
   program `dump1090pp`.

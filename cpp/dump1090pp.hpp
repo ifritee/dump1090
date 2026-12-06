@@ -126,6 +126,11 @@ public:
                                      (default 30). */
         bool hackrf_amp;          /* HackRF ~11 dB front-end amplifier
                                      (default false). */
+        int hackrf_offset_hz;     /* HackRF LO offset tuning against the DC
+                                     offset spike (default 500000): the LO is
+                                     tuned this far away from the signal and
+                                     the signal is shifted back digitally;
+                                     0 tunes the LO on the signal. */
         bool enable_net;            /* TCP servers: raw in/out, SBS, HTTP (default true). */
         int net_ro_port;            /* 30002 */
         int net_ri_port;            /* 30001 */

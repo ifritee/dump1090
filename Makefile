@@ -6,8 +6,10 @@
 # Additional targets:
 #   libdump1090.a  -- static library of the decoder core (for the C++ wrapper)
 #   dump1090pp     -- C++ wrapper demo program (see cpp/)
-#   s8tou8         -- signed->unsigned 8-bit I/Q converter, for pipelines
-#                    like: hackrf_transfer ... | ./s8tou8 | ./dump1090 --ifile -
+#   s8tou8         -- signed->unsigned 8-bit I/Q converter (plain)
+#   iq_shift       -- the same plus offset tuning: removes the HackRF DC
+#                    offset spike and undoes the LO offset, for pipelines
+#                    like: hackrf_transfer ... | ./iq_shift | ./dump1090 --ifile -
 #
 # Build without librtlsdr (no RTL receiver; --net-only / --ifile / the
 # ASTERIX output and the HackRF input still work):
@@ -44,7 +46,7 @@ CFLAGS?=$(BASE_CFLAGS)
 OBJS=dump1090.o anet.o asterix.o hackrf_rx.o
 BINOBJS=$(OBJS) dump1090_main.o
 
-all: dump1090 s8tou8
+all: dump1090 s8tou8 iq_shift
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $<
@@ -64,5 +66,8 @@ dump1090pp: cpp/dump1090pp.o cpp/dump1090pp_example.o libdump1090.a
 s8tou8: tools/s8tou8.c
 	$(CC) -O2 -o s8tou8 tools/s8tou8.c
 
+iq_shift: tools/iq_shift.c iq_dsp.h
+	$(CC) -O2 -I. -o iq_shift tools/iq_shift.c -lm
+
 clean:
-	rm -f *.o cpp/*.o dump1090 dump1090pp libdump1090.a s8tou8
+	rm -f *.o cpp/*.o dump1090 dump1090pp libdump1090.a s8tou8 iq_shift

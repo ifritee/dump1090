@@ -45,10 +45,14 @@
 
 #ifdef HAVE_HACKRF
 
-/* Open the HackRF at Modes.freq, configure it for the 2 Msps ADS-B
- * capture and start streaming (the samples are handed to the decoder by
- * hackrf_rx.c itself).  Returns 0 on success, -1 on failure, with the
- * reason printed on stderr; it never calls exit(). */
+/* Open the HackRF, configure it for the 2 Msps ADS-B capture and start
+ * streaming (the samples are handed to the decoder by hackrf_rx.c
+ * itself).  The LO is tuned to Modes.freq + Modes.hackrf_freq_offset
+ * (default +500 kHz): the zero-IF HackRF puts its DC offset spike on
+ * the tuned frequency, so the signal is kept away from it and moved
+ * back to 0 Hz digitally (see iq_dsp.h); --hackrf-offset 0 tunes the
+ * LO directly on the signal.  Returns 0 on success, -1 on failure,
+ * with the reason printed on stderr; it never calls exit(). */
 int modesInitHackRF(void);
 
 /* Block the caller (the reader thread, see dump1090.c) until
