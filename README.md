@@ -1,335 +1,954 @@
-Dump1090 README
-===
+# dump1090 + ASTERIX (Cat 021 / 023 / 247)
 
-Dump 1090 is a Mode S decoder specifically designed for RTLSDR devices.
+[![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
+![Mode S decoder](https://img.shields.io/badge/Mode%20S-ADS--B%20decoder-brightgreen.svg)
+![ASTERIX](https://img.shields.io/badge/ASTERIX-Cat%20021%20%2F%20023%20%2F%20247-orange.svg)
+![Inputs](https://img.shields.io/badge/inputs-RTL--SDR%20%7C%20HackRF%20One%20%7C%20TCP%20%2F%20IQ%20file-9cf.svg)
+![Tests](https://img.shields.io/badge/tests-end--to--end%2C%20no%20hardware-success.svg)
 
-About this fork
+**dump1090** — компактный декодер Mode S / ADS-B для приёмников RTL-SDR
+(оригинал: <https://github.com/antirez/dump1090>, Salvatore Sanfilippo,
+лицензия BSD, см. [LICENSE](LICENSE)). Этот форк превращает его в
+ADS-B-станцию с «промышленным» выходом: трасса целей в формате
+**Eurocontrol ASTERIX** по UDP, вход приёмника **HackRF One / PortaPack** и
+**C++11 wrapper** для встраивания декодера в собственные приложения.
+
+| | Возможность | Как включить |
+|---|---|---|
+| 1 | Вывод трассы по UDP в формате Eurocontrol ASTERIX: **Cat 021 v2.1** (ADS-B target reports — целевые донесения), **Cat 023 v1.2** (статус станции), **Cat 247 v1.2** (объявление версий) | `--asterix-out 127.0.0.1:61021` |
+| 2 | Вход приёмника **HackRF One / PortaPack** (libhackrf) в дополнение к RTL-SDR, со сдвигом гетеродина против DC-offset | `--device-type hackrf` |
+| 3 | **C++11 wrapper** (класс `dump1090::Dump1090`): весь декодер на внутреннем потоке, колбэки на поток ASTERIX и список бортов | `cpp/dump1090pp.hpp` |
+| 4 | Сборка **без библиотек приёмников** — для серверов и встраивания (`--net-only` и `--ifile` работают полностью) | `make NOHW=1` |
+| 5 | Сквозные тесты **без приёмника**: логика ASTERIX и полный радиотракт | `tools/asterix_test.py`, `tools/adsb_iq_test.py` |
+
+Поведение по умолчанию (без опций `--asterix-*` и `--device-type`) полностью
+совпадает с оригинальным dump1090.
+
+> [!WARNING]
+> **Дисклеймер.** Как и оригинальный dump1090, этот форк не сертифицирован и
+> не предназначен для оперативного использования в системах УВД. Кат 021
+> формируется по данным, реально декодированным из сообщений борта;
+> Кат 023 — упрощённый статус станции; Кат 247 — объявление версий.
+> См. раздел [«Ограничения и планы»](#8-ограничения-и-планы).
+
+<details>
+<summary>English summary</summary>
+
+dump1090 is a minimal Mode S / ADS-B decoder by Salvatore Sanfilippo
+(antirez). This fork adds:
+
+* **Eurocontrol ASTERIX output over UDP**: Cat 021 v2.1 ADS-B target reports
+  (one record per received DF17/18 target update), Cat 023 v1.2 station
+  status, Cat 247 v1.2 version number exchange
+  (`--asterix-out 127.0.0.1:61021`, unicast or multicast).
+* **HackRF One / PortaPack input** (libhackrf, `--device-type hackrf`) with
+  LO offset tuning against the zero-IF DC spike, or a plain
+  `hackrf_transfer | iq_shift | dump1090 --ifile -` pipeline.
+* A **C++11 wrapper** (`cpp/dump1090pp.hpp`) to embed the decoder with
+  ASTERIX and aircraft-list callbacks.
+* Building **without receiver libraries** (`make NOHW=1`) and
+  hardware-free end-to-end tests (`tools/asterix_test.py`,
+  `tools/adsb_iq_test.py`).
+
+The rest of this README is in Russian. The original English README is kept
+as [README-EN.md](README-EN.md).
+
+</details>
+
+## Содержание
+
+1. [Сборка](#1-сборка)
+2. [Запуск и опции](#2-запуск-и-опции)
+3. [Подключение приёмника](#3-подключение-приёмника)
+4. [Вывод ASTERIX](#4-вывод-asterix)
+5. [C++ wrapper](#5-c-wrapper)
+6. [Сетевые функции](#6-сетевые-функции)
+7. [Тестирование](#7-тестирование)
+8. [Ограничения и планы](#8-ограничения-и-планы)
+9. [Как устроен код](#9-как-устроен-код)
+10. [Антенна](#10-антенна)
+11. [Авторы и лицензия](#11-авторы-и-лицензия)
+12. [Примеры использования](#12-примеры-использования)
+
 ---
 
-This fork adds the following on top of the original dump1090 (full
-documentation in Russian: `README_RU.md`):
+## 1. Сборка
 
-* **ASTERIX output over UDP**: Eurocontrol Cat 021 v2.1 ADS-B target
-  reports, Cat 023 v1.2 station/service status, Cat 247 v1.2 version
-  number announcement (`--asterix-out 127.0.0.1:61021`).
-* **HackRF One / PortaPack input** in addition to RTLSDR (libhackrf,
-  auto-detected at build time; `--device-type hackrf`), or feed it via
-  `tools/hackrf_feed.sh` (`hackrf_transfer | iq_shift | dump1090 --ifile -`).
-  The HackRF is a zero-IF receiver, so by default its LO is tuned +500 kHz
-  away from 1090 MHz ("offset tuning", `--hackrf-offset`, change/disable
-  per receiver) and the DC offset spike is removed / the signal shifted
-  back digitally in iq_dsp.h -- the workaround the HackRF documentation
-  recommends.  A PortaPack must be switched to HackRF mode first (run the
-  HackRF application on it, then replug USB).
-* **C++11 wrapper** `cpp/dump1090pp.hpp` (class `dump1090::Dump1090`) to
-  embed the decoder with ASTERIX and aircraft-list callbacks; demo
-  program `dump1090pp`.
-* **Build without librtlsdr** (`make NOHW=1`), end-to-end tests without
-  a receiver (`tools/asterix_test.py`, `tools/adsb_iq_test.py`), and a
-  fix for an upstream bug that dropped the final partial block of every
-  `--ifile` capture longer than one 256 KiB block.
+Зависимости: gcc/g++ (или clang), make, librtlsdr (для RTL-SDR), libhackrf
+(для HackRF / PortaPack). ASTERIX, сеть и `--ifile` не требуют библиотек
+приёмников.
 
-The main features are:
+```sh
+# обычная сборка (как в оригинале: RTL-SDR)
+make
 
-* Robust decoding of weak messages, with Dump1090 many users observed
-  improved range compared to other popular decoders.
-* Network support: TCP30003 stream (MSG5...), Raw packets, HTTP.
-* Embedded HTTP server that displays the currently detected aircrafts on
-  Google Map.
-* Single bit errors correction using the 24 bit CRC.
-* Ability to decode DF11, DF17 messages.
-* Ability to decode DF formats like DF0, DF4, DF5, DF16, DF20 and DF21
-  where the checksum is xored with the ICAO address by brute forcing the
-  checksum field using recently seen ICAO addresses.
-* Decode raw IQ samples from file (using --ifile command line switch).
-* Interactive command-line-interface mode where aircrafts currently detected
-  are shown as a list refreshing as more data arrives.
-* CPR coordinates decoding and track calculation from velocity.
-* Surface position decoding for aircraft on the ground (taxiing, etc.).
-* TCP server streaming and receiving raw data to/from connected clients
-  (using --net).
+# сборка без librtlsdr (без RTL-приёмника; --net-only / --ifile / ASTERIX
+# работают; вход HackRF включается автоматически, если в системе libhackrf)
+make NOHW=1
 
-While from time to time I still add / fix stuff in my fork, I target
-minimalism of the implementation. However there is a
-[much more feature complete fork](https://github.com/MalcolmRobb/dump1090)
-available, developed by MalcolmRobb.
+# то же, но и без HackRF (чисто сетевая / файловая сборка)
+make NOHW=1 NOHACKRF=1
+```
 
-Installation
+Поддержка HackRF определяется автоматически по наличию libhackrf
+(`pkg-config libhackrf`); отключается ключом `NOHACKRF=1`. Для Debian/Ubuntu:
+
+```sh
+sudo apt install libhackrf-dev
+```
+
+Цели Makefile:
+
+| Цель | Что собирает |
+|---|---|
+| `make` (all) | `dump1090` (утилита), `s8tou8`, `iq_shift` (конвертеры I/Q, см. 3.3) |
+| `make libdump1090.a` | статическая библиотека ядра декодера (без `main`) — для встраивания |
+| `make dump1090pp` | демонстрационная программа C++ wrapper (см. раздел 5) |
+| `make s8tou8` | простой конвертер signed → unsigned 8-бит I/Q |
+| `make iq_shift` | конвертер с offset tuning: DC-блокировка + обратный сдвиг частоты |
+| `make clean` | очистка артефактов |
+
+При запуске `make` печатает, включён ли вход HackRF (`-DHAVE_HACKRF`).
+
 ---
 
-Type "make".
+## 2. Запуск и опции
 
-Normal usage
+Три типовых запуска (подробнее — в конце, в разделе
+[«Примеры использования»](#12-примеры-использования)):
+
+```sh
+# приём с RTL-SDR + ASTERIX на коллектор
+./dump1090 --net --interactive --asterix-out 10.1.2.3:61021 --asterix-sic 1
+
+# headless-ретранслятор без приёмника (питание по TCP 30001)
+./dump1090 --net-only --quiet --asterix-out 127.0.0.1:61021
+
+# приём с HackRF One / PortaPack
+./dump1090 --device-type hackrf --interactive --net --asterix-out 127.0.0.1:61021
+```
+
+### 2.1 Опции приёмника
+
+| Опция | По умолчанию | Описание |
+|---|---|---|
+| `--device-type <тип>` | `auto` | приёмник: `rtlsdr`, `hackrf` или `auto` (сначала RTL-SDR, при его отсутствии — HackRF) |
+| `--hackrf-lna <дБ>` | 32 | усиление LNA (IF) HackRF: 0–40 дБ, шаг 8 дБ |
+| `--hackrf-vga <дБ>` | 30 | усиление baseband (VGA) HackRF: 0–62 дБ, шаг 2 дБ |
+| `--hackrf-amp` | выкл. | включить встроенный предусилитель HackRF (~11 дБ) |
+| `--hackrf-offset <Гц>` | 500000 | сдвиг гетеродина против DC-спайка HackRF (offset tuning, см. 3.4): сигнал возвращается на место программно; `0` — гетеродин ровно на 1090 МГц |
+| `--device-index <idx>` | 0 | выбор RTL-устройства |
+| `--gain <дБ>` | максимум | усиление RTL-SDR (`-100` — авто) |
+| `--enable-agc` | выкл. | АРУ RTL-SDR |
+| `--freq <Гц>` | 1090000000 | частота (действует и для HackRF) |
+| `--ppm <ошибка>` | 0 | коррекция частоты RTL-SDR, ppm |
+
+Опции `--hackrf-*` видны только в сборке с libhackrf.
+
+### 2.2 Опции ASTERIX
+
+| Опция | По умолчанию | Описание |
+|---|---|---|
+| `--asterix-out <host:port>` | не задана (вывод выключен) | адрес UDP-получателя ASTERIX; unicast или multicast-группа. Только IPv4, DNS-имена не разрешаются |
+| `--asterix-sac <0..255>` | 0 | System Area Code (код зоны, назначается оператором сети) |
+| `--asterix-sic <0..255>` | 0 | System Identification Code (код станции) |
+| `--asterix-cat23 <сек>` | 5 | период отчётов Cat 023 (статус станции/сервиса); `0` — отключить |
+| `--asterix-cat247 <сек>` | 60 | период объявления Cat 247 (версии категорий); `0` — отключить; первая отправка — сразу при старте |
+| `--asterix-ttl <n>` | 1 | TTL для multicast-адресов |
+
+Cat 021 всегда включён, если задан `--asterix-out`.
+
+### 2.3 Прочие опции
+
+| Опция | Описание |
+|---|---|
+| `--interactive` | интерактивный список бортов на экране (`--interactive-rows 15`, `--interactive-ttl 60`) |
+| `--net` / `--net-only` | сетевые функции / только сеть без приёмника (порт 8080, TCP 30001/30002/30003; раздел 6) |
+| `--raw` | печатать только hex-значения сообщений |
+| `--ifile <файл>` | чтение I/Q из файла, `-` — stdin (раздел 12.9) |
+| `--loop` | с `--ifile`: читать файл по кругу |
+| `--stats` | с `--ifile`: только статистика при выходе |
+| `--metric` | метрические единицы (метры, км/ч) |
+| `--quiet` | подавить стартовые сообщения и печать каждого сообщения — удобно для демонов и библиотечного использования |
+| `--aggressive` | больше CPU — немного больше сообщений (допускаются до двух ошибок демодуляции) |
+| `--no-fix` | отключить исправление одиночных битовых ошибок по CRC (для максимальной достоверности) |
+| `--no-crc-check` | принимать сообщения с битой CRC (не рекомендуется) |
+| `--snip <уровень>` | вырезать из I/Q-файла участки тишины (пример в 12.9) |
+| `--debug <флаги>` | отладка; флаг `a` — шестнадцатеричный дамп всех переданных ASTERIX-блоков в stdout |
+
+Полный список — `./dump1090 --help`. Флаги отладки: `d/D` — кадры с
+ошибками/без ошибок, `c/C` — плохая/хорошая CRC, `p` — плохая преамбула,
+`n` — сеть, `j` — кадры в `frames.js` (для `tools/debug.html`), `a` — дамп
+ASTERIX.
+
 ---
 
-To capture traffic directly from your RTL device and show the captured traffic
-on standard output, just run the program without options at all:
+## 3. Подключение приёмника
 
-    ./dump1090
+### 3.1 RTL-SDR
 
-To just output hexadecimal messages:
+Основной режим, как в оригинальном dump1090: `./dump1090` без аргументов
+берет первый RTL-устройство, выставляет максимальное усиление и слушает
+1090 МГц на 2 Мвыб/с. Настройка — опциями `--gain`, `--ppm`,
+`--enable-agc`, `--device-index` (см. 2.1).
 
-    ./dump1090 --raw
+### 3.2 HackRF One и PortaPack: нативный вход
 
-To run the program in interactive mode:
+Соберите с libhackrf (автодетект через pkg-config, раздел 1) и укажите
+приёмник:
 
-    ./dump1090 --interactive
+```sh
+sudo apt install libhackrf-dev        # Debian/Ubuntu
+make NOHW=1                            # или просто make, если есть librtlsdr
+./dump1090 --device-type hackrf --interactive --net \
+    --asterix-out 127.0.0.1:61021
+```
 
-To run the program in interactive mode, with networking support, and connect
-with your browser to http://localhost:8080 to see live traffic:
+* PortaPack (прошивка Mayhem) нужно сначала перевести в режим HackRF:
+  запустите приложение **HackRF** на PortaPack — устройство станет для
+  компьютера обычным HackRF One — и переподключите USB-кабель.
+* `--device-type auto` (по умолчанию): при отсутствии RTL-SDR декодер сам
+  возьмёт HackRF, без флага `--device-type`.
+* Настройка усиления: начните с `--hackrf-lna 32 --hackrf-vga 30`; при
+  слабом сигнале или маленькой антенне поднимайте (`--hackrf-lna 40
+  --hackrf-vga 62` — максимум), при близких сильных бортах — снижайте.
+  `--hackrf-amp` включает предусилитель ~11 дБ (обычно не нужен).
+* Частота дискретизации 2 Мвыб/с — минимум HackRF и ровно то, что нужно
+  декодеру; baseband-фильтр libhackrf ставит автоматически (1.75 МГц —
+  достаточно для ~1.3 МГц спектра ADS-B).
+* DC-offset: гетеродин по умолчанию настраивается со сдвигом **+500 кГц**,
+  а сигнал возвращается в baseband программно — см. 3.4 (`--hackrf-offset`).
 
-    ./dump1090 --interactive --net
+### 3.3 HackRF One и PortaPack: пайплайн hackrf_transfer
 
-In interactive mode it is possible to have a less information dense but more
-"arcade style" output, where the screen is refreshed every second displaying
-all the recently seen aircrafts with some additional information such as
-altitude and flight number, extracted from the received Mode S packets.
+Если пересобирать не хочется, `hackrf_transfer` стримит I/Q в stdout,
+конвертер `iq_shift` переводит signed → unsigned и одновременно делает
+DC-блокировку и обратный сдвиг частоты (та же DSP-цепочка, что и в нативном
+входе), dump1090 читает с stdin:
 
-Using files as source of data
+```sh
+make iq_shift
+LNA=32 VGA=30 tools/hackrf_feed.sh --interactive --net --asterix-out 127.0.0.1:61021
+```
+
+Скрипт `tools/hackrf_feed.sh` сам настраивает `hackrf_transfer` на
+1090 МГц + 500 кГц и запускает `iq_shift`. Эквивалент вручную:
+
+```sh
+hackrf_transfer -r - -f 1090500000 -s 2000000 -a 0 -l 32 -g 30 -p 0 \
+    | ./iq_shift --shift 500000 \
+    | ./dump1090 --ifile - --net --interactive --asterix-out 127.0.0.1:61021
+```
+
+Параметры скрипта задаются переменными окружения: `LNA` (дБ), `VGA` (дБ),
+`AMP` (0/1), `FREQ` (Гц), `RATE` (Гц), `OFFSET` (Гц; `OFFSET=0` — старое
+поведение, гетеродин ровно на 1090 МГц). Если сдвиг не нужен,
+`iq_shift --shift 0 --no-dc` побайтово эквивалентен простому конвертеру
+`s8tou8` (то же умеет sox: `sox -r 2000000 -c 1 -t sb - -t ub -`).
+
+### 3.4 DC-offset и сдвиг гетеродина — offset tuning
+
+HackRF — приёмник **прямого преобразования** (zero-IF): всё, что находится
+на настроенной частоте, попадает в baseband на 0 Гц — включая собственный
+DC-offset приёмника, видимый как «спайк» точно в центре полосы
+(документация HackRF прямо рекомендует бороться с этим сдвигом гетеродина).
+При настройке ровно на 1090 МГц спайк ложится в середину спектра ADS-B.
+У RTL-SDR такой проблемы нет (супергетеродин с низким IF) — потому в
+оригинальном dump1090 ничего подобного не делалось.
+
+По умолчанию применяется «offset tuning» из документации HackRF:
+
+1. **гетеродин настраивается со сдвигом +500 кГц** (1090.5 МГц): спайк
+   уходит с сигнала, сам сигнал занимает −500 кГц в полосе;
+2. **DC-блокер** (IIR, вырез ~2 кГц на 0 Гц) удаляет спайк, пока тот ещё
+   в нуле и не задевает сигнал на −500 кГц;
+3. **комплексный ротатор** (NCO) сдвигает спектр обратно: сигнал
+   возвращается на 0 Гц, остатки спайка уезжают на +500 кГц — мимо сигнала.
+
+Вся цепочка — один общий файл `iq_dsp.h`; его используют и нативный вход
+(`hackrf_rx.c`), и конвертер `iq_shift`. Управление — опция
+`--hackrf-offset <Гц>` (по умолчанию 500000; `0` — гетеродин ровно на
+1090 МГц; знак можно менять). Разумный диапазон 300–600 кГц:
+
+* ближе 300 кГц — спайк с его 1/f-шумом подбирается к краю спектра сигнала;
+* дальше 600 кГц — при 2 Мвыб/с дальняя боковая полоса ADS-B (~±1 МГц)
+  срезается baseband-фильтром (1.75 МГц), ценой ~1 дБ чувствительности;
+* 500 кГц — середина: спайк гарантированно вне сигнала, потери заметно
+  меньше 1 дБ.
+
+Проверено сквозным тестом (раздел 7.2): запись с гетеродином +500 кГц и
+сильным DC-спайком (с медленным блужданием, как на реальном железе)
+декодируется полностью — 72 из 72 сообщений; та же запись без коррекции не
+декодируется вообще (0 из 72).
+
+### 3.5 Замечания по HackRF для приёма ADS-B
+
+* HackRF — широкополосный SDR с 8-битным АЦП и без LNA на антенном входе
+  (в отличие от RTL-SDR с тюнером R820T/E4000): чувствительность на
+  1090 МГц заметно ниже. Рассчитывайте на близкие/средние борта и наружную
+  антенну — четвертьволновый штырь ~69 мм для 1090 МГц.
+* PortaPack H2 имеет TCXO (типичная точность ~0.5–1 ppm), коррекция
+  частоты не нужна (опция `--ppm` действует только на RTL-SDR); сдвиг
+  гетеродина +500 кГц на приём не влияет — сигнал возвращается в baseband
+  программно.
+* Отдельное приложение **ADS-B RX** в прошивке Mayhem работает целиком на
+  PortaPack (список бортов на экране) и не отдаёт данные на ПК — для вывода
+  ASTERIX на компьютер используйте режим HackRF (3.2 или 3.3).
+
 ---
 
-To decode data from file, use:
+## 4. Вывод ASTERIX
 
-    ./dump1090 --ifile /path/to/binfile
+### 4.1 Cat 021 v2.1: когда формируется запись
 
-The binary file should be created using `rtl_sdr` like this (or with any other
-program that is able to output 8-bit unsigned IQ samples at 2Mhz sample rate).
+Режим вывода — **по обновлению данных**: одна запись Cat 021 на каждое
+принятое сообщение DF17/DF18, которое несёт целевые данные (позиция,
+скорость, позывной). Дубликатов нет: запись содержит только те элементы,
+которые реально предоставило именно это сообщение:
 
-    rtl_sdr -f 1090000000 -s 2000000 -g 50 output.bin
+* **TC 1–4** (BDS 0,8) — запись с позывным (I021/170);
+* **TC 9–18** (позиция, баро) — позиция (если пара even/odd декодирована и
+  не старше 10 с), эшелон (I021/145), NIC (I021/090), времена;
+* **TC 20–22** (позиция, GNSS-высота) — то же, но вместо эшелона
+  геометрическая высота (I021/140);
+* **TC 19 sub 1/2** (путевая скорость) — вектор скорости (I021/160),
+  вертикальная скорость (I021/155 или /157 по источнику), NACv (I021/090).
 
-In the example `rtl_sdr` a gain of 50 is used, simply you should use the highest
-gain available for your tuner. This is not needed when calling Dump1090 itself
-as it is able to select the highest gain supported automatically.
+### 4.2 Cat 021 v2.1: соответствие элементов
 
-It is possible to feed the program with data via standard input using
-the --ifile option with "-" as argument.
+| Элемент | Источник в dump1090 | Кодирование |
+|---|---|---|
+| I021/010 SAC/SIC | `--asterix-sac`, `--asterix-sic` | 2 байта |
+| I021/040 Target Report Descriptor | всегда, один байт: ATP=0 (24-битный ICAO), ARC=0 (25 фт), RC=0, RAB=0 | 1 байт |
+| I021/071/072/073/075/077 | время приёма сообщения / время передачи записи; UTC-мс от полуночи | 24 бита, LSB = 1/128 с |
+| I021/080 Target Address | ICAO-адрес из сообщения | 24 бита |
+| I021/130 Position | `a->lat`, `a->lon` после `decodeCPR()` | широта и долгота по 24 бита, LSB = 180/2²³ ° (≈0.0000215°, ≈2.4 м) |
+| I021/140 Geometric Height | высота из сообщений TC 20–22 | 16 бит, два дополнения, LSB = 6.25 фт |
+| I021/145 Flight Level | баро-высота из TC 9–18 (25 фт, Q-бит) | 16 бит, LSB = 0.25 FL |
+| I021/090 Quality Indicators | NACv — из сообщения TC 19 (биты 42–44); NIC — по таблице DO-260B в зависимости от TC; первичный суббайт | NUCr/NACv (3 бита), NUCp/NIC (4 бита) |
+| I021/155 Barometric Vertical Rate | вертикальная скорость из TC 19 (источник «баро») | RE + 15 бит, LSB = 6.25 фт/мин |
+| I021/157 Geometric Vertical Rate | вертикальная скорость из TC 19 (источник «GNSS») | аналогично |
+| I021/160 Airborne Ground Vector | `mm->velocity` (уз) и `mm->heading` (°, истинный путевой угол) | RE + GS 15 бит (LSB = 2⁻¹⁴ мор. миль/с) + TA 16 бит (LSB = 360/2¹⁶ °) |
+| I021/170 Target Identification | `mm->flight` (BDS 0,8), перекодировка в 6-битный алфавит ICAO | 48 бит (8 символов) |
 
-Additional options
+### 4.3 Cat 021 v2.1: UAP и разбор реальной записи
+
+<details>
+<summary>Порядок UAP v2.1 (развернуть)</summary>
+
+```
+FRN: 1    2    3    4    5    6    7    8
+     010  040  161  015  071  130  131  072
+FRN: 9    10   11   12   13   14   15   16
+     150  151  080  073  074  075  076  140
+FRN: 17   18   19   20   21   22   23   24
+     090  210  070  230  145  152  200  155
+FRN: 25   26   27   28   29   30   ...
+     157  160  165  077  170  020  ...
+```
+
+В реализации используются FRN: 1, 2, 5, 6, 8, 11, 12, 14, 16, 17, 21, 24,
+25, 26, 28, 29.
+
+</details>
+
+<details>
+<summary>Разбор реальной записи (развернуть)</summary>
+
+Сообщение борта `A1B2C3` (TC 11, нечётная позиция, FL100, 55.750/37.617)
+даёт блок:
+
+```
+15 001F CD 19 23 02 00 01 00 37 8D 7D 27 A4 F9 1A BF E8
+A1 B2 C3 37 8D 7D 14 01 90 37 8D 7D
+```
+
+| Байты | Значение |
+|---|---|
+| `15` | категория 21 |
+| `00 1F` | длина блока 31 байт |
+| `CD 19 23 02` | FSPEC (4 байта): присутствуют 010, 040, 071, 130, 080, 073, 090, 145, 077 |
+| `00 01` | I021/010: SAC=0, SIC=1 |
+| `00` | I021/040: обычное донесение, 25 фт |
+| `37 8D 7D` | I021/071: время применимости позиции (24 бита, 1/128 с) |
+| `27 A4 F9` | I021/130: широта = 55.74997° |
+| `1A BF E8` | I021/130: долгота = 37.61665° |
+| `A1 B2 C3` | I021/080: адрес цели |
+| `37 8D 7D` | I021/073: время приёма позиционного сообщения |
+| `14` | I021/090: NUCr/NACv = 0, NUCp/NIC = 10 |
+| `01 90` | I021/145: 400 × 0.25 = эшелон 100 |
+| `37 8D 7D` | I021/077: время передачи записи |
+
+</details>
+
+### 4.4 Cat 023 v1.2: статус станции
+
+Cat 023 — это **не** радарный формат (распространённое заблуждение), а
+отчёты о состоянии CNS/ATM-наземной станции и её сервисов (Eurocontrol
+Part 16). Реальная ADS-B-станция с Asterix-выходом (например, PlaneTRack
+с опцией Asterix Output) передаёт именно эту тройку: Cat 021 + Cat 023 +
+Cat 247.
+
+Реализация здесь — **минимальная (заглушка)**: раз в
+`--asterix-cat23` секунд передаются два отчёта:
+
+1. **Ground Station Status** (I023/000 = 1): I023/010 (SAC/SIC), I023/070
+   (время), I023/100 (статус станции: NOGO=0 — данные годны к
+   использованию; **TSV=1** — источник времени не синхронизирован извне
+   (это честно: используются системные часы); GSSP = период отчётов в
+   секундах).
+2. **Service Status** (I023/000 = 2): I023/010, I023/015 (SID=0, STYP=2 —
+   ADS-B Extended Squitter), I023/070, I023/101 (конфигурация сервиса;
+   RP=0 — Cat 021 передаётся по событию, фиксированный период не
+   заявляется), I023/110 (STAT=4 — Normal).
+
+Отчёт статистики сервиса (тип 3, I023/120) не реализован (как и у
+PlaneTRack). Пример реального блока (12 байт):
+
+```
+17 000C D8 00 01 01 37 79 6C 09 01
+```
+
+`D8` = FSPEC (010, 000, 070, 100); `00 01` = SAC/SIC; `01` = тип отчёта
+«статус станции»; `37 79 6C` = время; `09 01` = I023/100 (байт статуса с
+TSV=1 + GSSP=1 с).
+
+### 4.5 Cat 247 v1.2: объявление версий
+
+Cat 247 (Part 20) — **обмен номерами версий**: станция сообщает, какие
+версии категорий она реально передаёт. dump1090 отправляет это сообщение
+при старте и далее каждые `--asterix-cat247` секунд:
+
+```
+F7 0014 F0 00 01 00 37 79 6C 03 15 02 01 17 01 02 F7 01 02
+```
+
+* `F7 0014` — категория 247, длина 20;
+* `F0` — FSPEC: присутствуют I247/010, I247/015, I247/140, I247/550;
+* `00 01` — SAC/SIC; `00` — идентификатор сервиса; `37 79 6C` — время;
+* `03` — REP: три записи версий:
+  `15 02 01` — **Cat 021 v2.1**; `17 01 02` — **Cat 023 v1.2**;
+  `F7 01 02` — **Cat 247 v1.2**.
+
+### 4.6 Транспорт UDP
+
+* Каждый ASTERIX-блок (категория + длина + записи) передаётся **одним
+  UDP-датаграммой** — «frame mode» в терминологии реальных станций.
+* Сокет не «connected»: если получатель ещё не слушает, передаваемые
+  датаграммы теряются, но передатчик продолжает работать без ошибок.
+* Для multicast-адреса (224.0.0.0–239.255.255.255) устанавливается
+  `IP_MULTICAST_TTL` (по умолчанию 1 — локальная сеть) и включён loopback.
+* DNS-имена не разрешаются — указывайте IPv4-адрес.
+
 ---
 
-Dump1090 can be called with other command line options to set a different
-gain, frequency, and so forth. For a list of options use:
+## 5. C++ wrapper
 
-    ./dump1090 --help
+`cpp/dump1090pp.hpp` — класс `dump1090::Dump1090` (C++11), который
+запускает **весь** декодер на внутреннем потоке и отдаёт данные через
+колбэки:
 
-Everything is not documented here should be obvious, and for most users calling
-it without arguments at all is the best thing to do.
+```cpp
+#include "dump1090pp.hpp"
 
-Reliability
+int main() {
+    dump1090::Dump1090 decoder;
+
+    dump1090::Dump1090::Config cfg;
+    cfg.asterix_out = "127.0.0.1:61021";  // "" — отключить UDP
+    cfg.sac = 0; cfg.sic = 1;
+    // Источник входных данных (приоритет: файл, приёмник, сеть):
+    cfg.input_file = "";    // чтение I/Q из файла (как --ifile)
+    cfg.device_type = "";    // "" — авто, "rtlsdr", "hackrf"
+    cfg.use_device = false;  // true — открыть приёмник
+    cfg.hackrf_lna_db = 32;  // усиление HackRF (как --hackrf-lna)
+    cfg.hackrf_vga_db = 30;  // усиление HackRF (как --hackrf-vga)
+    cfg.hackrf_offset_hz = 500000;  // сдвиг гетеродина (как --hackrf-offset)
+    cfg.net_only = true;    // без файла/приёмника: ожидать на TCP 30001
+    decoder.configure(cfg);
+
+    // Каждый ASTERIX-блок — в колбэке (из потока декодера):
+    decoder.setAsterixCallback([](const dump1090::AsterixPacket& p) {
+        // p.category == 21 | 23 | 247; p.data, p.size
+    });
+
+    // Снимок списка бортов ~раз в секунду:
+    decoder.setAircraftCallback([](const std::vector<dump1090::AircraftInfo>& v) {
+        for (const auto& a : v) { /* a.icao, a.flight, a.lat, ... */ }
+    });
+
+    decoder.start();
+    /* ... работа ... */
+    decoder.requestStop();
+    decoder.waitForStop();
+}
+```
+
+Сборка и запуск демо `dump1090pp` (полный пример —
+`cpp/dump1090pp_example.cpp`):
+
+```sh
+make libdump1090.a dump1090pp
+./dump1090pp --device                 # с приёмником RTL-SDR (если есть)
+./dump1090pp --hackrf                 # с HackRF One / PortaPack
+./dump1090pp --ifile capture.u8       # воспроизведение I/Q-записи
+./dump1090pp 30                       # net-only: подача сообщений на TCP 30001
+python3 tools/asterix_test.py --feed-only
+```
+
+Демо понимает аргументы в стиле dump1090 (полный список —
+`./dump1090pp --help`): источник данных (`--device` — RTL-SDR, `--hackrf` —
+HackRF с усилением `--lna`/`--vga`/`--amp` и сдвигом гетеродина `--offset`,
+`--ifile <файл>` — файл; по умолчанию `--net-only` — ожидать сообщения
+`*HEX;` на TCP 30001), выход ASTERIX (`--asterix-out`, `--asterix-sac`,
+`--asterix-sic`, `--asterix-cat23`, `--asterix-cat247`, `--asterix-ttl`),
+TCP-порты (`--net-ri-port` и др. — полезно при параллельной работе с
+обычным dump1090), `--no-net`, `--verbose`.
+
+> [!NOTE]
+> Cat 023 и Cat 247 — периодические отчёты: они идут по таймеру **даже когда
+> декодер не получает ни одного сообщения Mode S**. Поэтому комбинация
+> «`[cat23]`/`[cat247]` идут, а `-- tracked aircraft: 0`» означает только
+> одно: данные не доходят до декодера — источник не подключён к TCP-порту
+> 30001 (или не выбран `--device`). Cat 021, напротив, формируется
+> **только** по факту приёма сообщения.
+
+Демо включает мини-парсер Cat 021 v2.1, который разбирает FSPEC по UAP и
+печатает читаемое донесение о цели — его можно использовать как основу
+собственного потребителя данных.
+
+<details>
+<summary>Ограничения API (развернуть)</summary>
+
+* **Один экземпляр на процесс**: состояние dump1090 — глобальная структура
+  `Modes` (унаследовано от оригинала), второй запуск `start()` завершится
+  ошибкой.
+* Колбэки вызываются из потока декодера: они должны быть быстрыми и не
+  должны вызывать `requestStop()`/`waitForStop()`.
+* Список бортов консистентен внутри колбэков (тот же поток, что и декодер).
+* Список бортов ведётся только при включённом выводе ASTERIX (или в
+  `--interactive` / при HTTP/SBS-клиентах) — так устроен оригинальный
+  dump1090: без ASTERIX-вывода aircraft callback будет получать пустой
+  список, хотя сообщения декодируются (это видно по `--verbose` или
+  UDP-потоку).
+* При ошибках старта (нет приёмника, файл не найден, TCP-порт занят)
+  библиотека **не завершает процесс**: `dump1090Run()` возвращает −1,
+  поток останавливается, код доступен через `runResult()`.
+
+</details>
+
 ---
 
-By default Dump1090 tries to fix bit errors using the CRC checksum.
-The program uses a precomputed syndrome table to quickly identify and correct
-up to two bit errors in received messages.
+## 6. Сетевые функции
 
-This is indeed able to fix errors and works reliably in my experience,
-however if you are interested in very reliable data I suggest to use
-the --no-fix command line switch in order to disable error fixing.
+`--net` / `--net-only` поднимают четыре TCP-сервера (настройка —
+`--net-ri-port`, `--net-ro-port`, `--net-sbs-port`, `--net-http-port`):
 
-Performances and sensibility of detection
+| Порт | Протокол | Назначение |
+|---|---|---|
+| 30001 | TCP, вход | **Raw-вход**: подача сообщений `*HEX;` (как с приёмника), см. 12.6 |
+| 30002 | TCP, выход | **Raw-выход**: каждое декодированное или принятое сообщение строкой `*8D451E8B99019699C00B0A81F36E;` |
+| 30003 | TCP, выход | **SBS1 (BaseStation)**: `MSG,...` — для сайтов обмена данными |
+| 8080 | HTTP | карта с бортами в браузере (`gmap.html`) |
+
+Пример SBS1:
+
+```
+MSG,4,,,738065,,,,,,,,420,179,,,0,,0,0,0,0,0
+MSG,3,,,738065,,,,,,,35000,,,34.81609,34.07810,,,0,0,0,0
+```
+
+Всё, что принято через 30001, обрабатывается как обычный трафик и
+ретранслируется в 30002/30003. HTTP-карта: запустите с `--net` и откройте
+`http://localhost:8080`.
+
 ---
 
-In my limited experience Dump1090 was able to decode a big number of messages
-even in conditions where I encountered problems using other programs, however
-no formal test was performed so I can't really claim that this program is
-better or worse compared to other similar programs.
+## 7. Тестирование
 
-If you can capture traffic that Dump1090 is not able to decode properly, drop
-me an email with a download link. I may try to improve the detection during
-my free time (this is just an hobby project).
+### 7.1 asterix_test.py: сквозной тест
 
-Surface position decoding
+```sh
+make NOHW=1
+python3 tools/asterix_test.py
+```
+
+Скрипт:
+
+1. генерирует **валидные** DF17-сообщения (CRC, CPR-кодирование позиций)
+   для двух синтетических бортов: пары позиций TC 11 и TC 21, скорость
+   TC 19, позывной TC 4;
+2. подаёт их в dump1090 по TCP 30001 (raw-вход);
+3. принимает ASTERIX на UDP и проверяет:
+   * Cat 021: ровно одна запись на каждое сообщение; позиция (точность
+     лучше 0.001°), эшелон, вектор скорости, вертикальная скорость, NACv,
+     NIC, позывной, геометрическая высота, времена, SAC/SIC;
+   * Cat 023: периодические отчёты обоих типов, GSSP;
+   * Cat 247: структура и тройка версий (21 v2.1, 23 v1.2, 247 v1.2);
+4. сохраняет захват потока в pcap (`--capture <путь>`, по умолчанию
+   `/tmp/asterix_capture.pcap`) — открывается в Wireshark, dissector
+   ASTERIX показывает все поля.
+
+Ожидаемый вывод завершается строкой `ALL CHECKS PASSED`. Режим
+`--feed-only` подаёт сообщения без проверок (удобно для `./dump1090pp`).
+
+### 7.2 adsb_iq_test.py: тест радиотракта
+
+`asterix_test.py` проверяет логику после демодуляции. `adsb_iq_test.py`
+идёт дальше — синтезирует полноценную IQ-запись (2 Мвыб/с, 8-бит I/Q,
+преамбула + PPM, шум ±2 LSB) из тех же DF17-сообщений двух бортов и
+прогоняет её через весь тракт «сэмплы → преамбула → демодуляция → CRC →
+CPR → ASTERIX»:
+
+1. `--ifile` с unsigned-записью (формат RTL-SDR);
+2. пайплайн `s8tou8 < capture.s8 | dump1090 --ifile -` — в точности путь
+   `hackrf_transfer | s8tou8 | dump1090 --ifile -` (signed-формат HackRF,
+   чтение из stdin);
+3. `./dump1090pp --ifile` — C++ wrapper тем же трактом;
+4. `--device-type hackrf` без устройства — корректная ошибка, не зависание;
+5. `--device-type bogus` — отклонение на уровне CLI;
+6. offset tuning (раздел 3.4): запись с гетеродином +500 кГц и сильным
+   DC-спайком — `iq_shift --shift 500000` декодирует **все** сообщения
+   (72 из 72), без коррекции — 0 из 72;
+7. `iq_shift --shift 0 --no-dc` — побайтовая эквивалентность `s8tou8`.
+
+```sh
+make NOHW=1 && make NOHW=1 dump1090pp && python3 tools/adsb_iq_test.py
+```
+
+Этим же тестом проверено исправление потери последнего блока `--ifile`
+(раздел 8): все 72 сообщения записи, пересекающей границу 256-КиБ блока
+чтения, декодируются.
+
 ---
 
-Dump1090 can decode surface position messages (Type Code 5-8), which are
-transmitted by aircraft while on the ground (taxiing, waiting at gates, etc.).
-These messages include the aircraft's position, ground speed, and ground track.
+## 8. Ограничения и планы
 
-Surface positions use a different encoding than airborne positions: the CPR
-(Compact Position Reporting) format covers only 90 degrees instead of 360,
-and requires a reference position within 45 nautical miles for unambiguous
-decoding.
+Реализовано и проверено тестами: Cat 021 v2.1 (стандартный набор полей),
+Cat 023 (два отчёта), Cat 247, unicast/multicast, C++ wrapper, NOHW-сборка,
+вход HackRF с offset tuning против DC-спайка (сборка и обработка ошибок
+проверены против настоящей libhackrf; тракт I/Q — включая сдвиг +500 кГц,
+DC-блокировку и ротатор — покрыт тестом 7.2; приём реального эфира
+проверяйте на живом устройстве).
 
-Instead of requiring you to configure your receiver's location, Dump1090
-automatically computes a reference position by averaging all successfully
-decoded airborne positions. This works because if you can receive surface
-traffic from an airport, you almost certainly receive airborne traffic too.
-The averaged position of overflying aircraft provides a reference that is
-close enough (well within the 45 NM requirement) to decode surface positions.
+Исправленные ошибки оригинального dump1090:
 
-Note: Surface positions will only be displayed once at least one airborne
-position has been successfully decoded to establish the reference. Aircraft
-on the ground will show with altitude 0 in the interactive display.
+* **Потеря последнего блока `--ifile`.** Файл читается блоками по 256 КиБ;
+  в оригинале при EOF флаг завершения выставлялся до доставки последнего
+  неполного блока, и основной цикл выходил, не обработав его — терялось до
+  256 КиБ сэмплов в конце каждой записи длиннее одного блока. Исправлено:
+  выход выполняется только когда необработанных блоков не осталось
+  (заметно при `--stats` на длинных записях и при воспроизведении через
+  stdin: `hackrf_transfer | ... | dump1090 --ifile -` теперь корректно
+  обрабатывает весь переданный хвост).
 
-Network server features
+Сознательные упрощения и идеи для развития:
+
+* **MOPS-версия (I021/210) не передаётся** — dump1090 не декодирует версию
+  ADS-B борта (она есть в TC 31). Поле NUCp/NIC заполняется по таблице
+  DO-260B (v2). Для строгого соответствия v0/v1-бортам добавьте
+  декодирование TC 31 и элемент 210.
+* **Mode 3/A (I021/070) не заполняется** — код из DF4/5/21 у antirez
+  декодируется (`mm->identity`), но Cat 021 формируется только из extended
+  squitter (DF17/18).
+* **IAS/TAS (I021/150/151) не заполняются** — TC 19 sub 3/4 у antirez
+  декодирует только курс.
+* Cat 023 — заглушка: без статистики (I023/120) и без мониторинга (SNMP).
+  TSV=1: считается, что нет внешней синхронизации времени; при
+  NTP-синхронизации хоста можно сообщать TSV=0.
+* Точность времени — системные часы (миллисекунды). При наличии GPS/PPS
+  имеет смысл привязать метки к нему.
+* Никакой фильтрации/объединения бортов, проверки дальности (RC бит
+  I021/040) и т.п. — это уровень реальной станции (ED-129).
+* Версии формата v2.4/2.6 Cat 021 отличаются набором элементов; структура
+  UAP-таблиц уже в `asterix.c`, кодер несложно расширить.
+* Offset tuning стоит ~1 дБ: при 2 Мвыб/с сдвиг 500 кГц выносит дальнюю
+  боковую полосу ADS-B за край baseband-фильтра (1.75 МГц). Убрать потерю
+  можно приёмом на 4 Мвыб/с с FIR-децимацией до 2 Мвыб/с.
+
 ---
 
-By enabling the networking support with --net Dump1090 starts listening
-for clients connections on port 30002 and 30001 (you can change both the
-ports if you want, see --help output).
+## 9. Как устроен код
 
-Port 30002
+<details>
+<summary>Поток данных оригинального dump1090 и точки расширения форка (развернуть)</summary>
+
+```
+RTLSDR (librtlsdr)          HackRF (libhackrf)      файл (--ifile)
+   rtlsdr_read_async()         hackrf_rx.c            readDataFromFile()
+        |                       (DC-blocker+NCO)          |
+        +------------ все пути сводятся в ----------------+
+                                     v
+   useModesMessage()  ── центральная точка обработки каждого сообщения
+        |
+        +-- interactiveReceiveData()   список бортов, CPR-позиции
+        +-- displayModesMessage()      печать сообщения
+        +-- modesSendRawOutput()       TCP 30002, «*HEX;\n»
+        +-- modesSendSBSOutput()       TCP 30003, BaseStation
+        +-- [НОВОЕ] asterixOnModeSMessage() — UDP ASTERIX Cat 021
+                                     v
+   backgroundTasks() ─── [НОВОЕ] asterixPeriodicTasks() — Cat 023 / Cat 247
+```
+
+| Структура | Назначение |
+|---|---|
+| `struct modesState` | глобальное состояние `Modes`: настройки, статистика, список бортов, буферы IQ-сэмплов; в форке вынесена в `dump1090.h` |
+| `struct modesMessage` | одно декодированное сообщение Mode S: DF-тип, CRC, ICAO-адрес, поля extended squitter (позиция/CPR, скорость, позывной, вертикальная скорость) |
+| `struct aircraft` | состояние борта в списке: адрес, позывной, высота, скорость, путевой угол, широта/долгота, CPR-координаты odd/even и их время приёма |
+| `struct client` | TCP-клиент (raw-вход, raw-выход, SBS, HTTP) |
+
+| Функция | Роль |
+|---|---|
+| `main()` → `dump1090Run()` | разбор аргументов (`dump1090_main.c`); основной цикл: `detectModeS()` по каждому буферу + `backgroundTasks()` |
+| `detectModeS()` | поиск преамбулы, демодуляция PPM, вызов `decodeModesMessage()` |
+| `decodeModesMessage()` | CRC и исправление ошибок (таблица синдромов), разбор DF0/4/5/11/17/18/20/21, полей ES |
+| `decodeCPR()` / `decodeCPRSurface()` | глобальное декодирование CPR по паре even/odd; surface — по опорной точке |
+| `interactiveReceiveData()` | обновление списка бортов |
+| `backgroundTasks()` | TCP-клиенты, чтение raw-входа, чистка устаревших бортов; в форке — периодика ASTERIX и loop-hook |
+| `modesInitNet()` / `anet.c` | TCP-серверы 30001/30002/30003/8080 |
+
+</details>
+
+<details>
+<summary>Что изменено и добавлено относительно оригинала (развернуть)</summary>
+
+| Файл | Статус | Содержание |
+|---|---|---|
+| `asterix.c` / `asterix.h` | **новый** | кодеры Cat 021 v2.1, Cat 023 v1.2, Cat 247 v1.2; UDP-отправка; hook для встраивания |
+| `hackrf_rx.c` / `hackrf_rx.h` | **новый** | вход приёмника HackRF One / PortaPack (libhackrf): 2 Мвыб/с, 8-бит I/Q; конвертация signed → unsigned «на лету»; выбор приёмника `--device-type`; offset tuning против DC-спайка (`--hackrf-offset`, DSP из `iq_dsp.h`) |
+| `iq_dsp.h` | **новый** | общая DSP-цепочка offset tuning: DC-блокер (вырез ~2 кГц на 0 Гц) + комплексный ротатор (NCO); используется нативным входом и `iq_shift` |
+| `dump1090.h` | **новый** | общие структуры (вынесены из `dump1090.c`), C-API встраивания (`dump1090Run()`, `dump1090RequestExit()`, `dump1090SetLoopHook()`), конфигурация ASTERIX и приёмника |
+| `dump1090.c` | изменён | вызов ASTERIX в `useModesMessage()`; периодика в `backgroundTasks()`; ведение списка бортов при включённом ASTERIX; метка времени сообщения; рефакторинг `main()` → `dump1090Run()`; выбор источника `modesInitInput()` (RTLSDR/HackRF); сборка без RTLSDR (`NO_RTLSDR`); декодирование позиций TC 20–22 (GNSS-высота); `--quiet`; исправлена потеря последнего блока `--ifile` |
+| `dump1090_main.c` | **новый** | разбор аргументов командной строки и `main()` (вынесен из `dump1090.c`, чтобы `libdump1090.a` не тянул второй `main()`) |
+| `Makefile` | изменён | объекты asterix/hackrf_rx/dump1090_main, автодетект libhackrf (`NOHACKRF=1` отключает), цели `libdump1090.a`, `dump1090pp`, `s8tou8`, `iq_shift`, режим `NOHW=1` |
+| `cpp/dump1090pp.hpp` / `.cpp` | **новый** | C++11 wrapper (класс `Dump1090`), включая выбор приёмника (`device_type`, усиление HackRF, offset tuning) |
+| `cpp/dump1090pp_example.cpp` | **новый** | демонстрационная программа с мини-парсером Cat 021; понимает `--hackrf`, `--device`, `--ifile` |
+| `tools/asterix_test.py` | **новый** | сквозной тест: генерация валидных DF17 → dump1090 → проверка ASTERIX по UDP, запись pcap |
+| `tools/adsb_iq_test.py` | **новый** | синтез IQ-записи (2 Мвыб/с, u8/s8) из тех же DF17 → полный радиотракт: файл, пайплайн `hackrf_transfer`/`s8tou8`/stdin, C++ wrapper; проверка offset tuning |
+| `tools/s8tou8.c` | **новый** | конвертер signed → unsigned 8-бит I/Q для пайплайна с `hackrf_transfer` |
+| `tools/iq_shift.c` | **новый** | конвертер signed → unsigned с offset tuning: DC-блокировка + обратный сдвиг частоты (та же DSP, что и в нативном входе) |
+| `tools/hackrf_feed.sh` | **новый** | готовый пайплайн `hackrf_transfer \| iq_shift \| dump1090 --ifile -`; сдвиг гетеродина — переменной `OFFSET` |
+
+</details>
+
 ---
 
-Connected clients are served with data ASAP as they arrive from the device
-(or from file if --ifile is used) in the raw format similar to the following:
+## 10. Антенна
 
-    *8D451E8B99019699C00B0A81F36E;
+Mode S передаётся на 1090 МГц. Самая дешёвая рабочая антенна —
+четвертьволновый штырь ~69 мм (или коаксиальный коллинеар по инструкции
+<http://antirez.com/news/46>; с ним принимаются борта за 200+ км при
+хорошей видимости неба). Полезные материалы:
 
-Every entry is separated by a simple newline (LF character, hex 0x0A).
+* <http://gnuradio.org/data/grcon11/06-foster-adsb.pdf>
+* <http://www.lll.lu/~edward/edward/adsb/antenna/ADSBantenna.html>
+* <http://modesbeast.com/pix/adsb-ant-drawing.gif>
 
-Port 30001
+Для HackRF (без LNA на входе) наружная антенна особенно желательна —
+см. 3.5.
+
 ---
 
-Port 30001 is the raw input port, and can be used to feed Dump1090 with
-data in the same format as specified above, with hex messages starting with
-a `*` and ending with a `;` character.
+## 11. Авторы и лицензия
 
-So for instance if there is another remote Dump1090 instance collecting data
-it is possible to sum the output to a local Dump1090 instance doing something
-like this:
+Оригинальный dump1090 написан Salvatore Sanfilippo
+`<antirez@gmail.com>` и участниками проекта (см. историю коммитов);
+лицензия — BSD, три пункта (см. [LICENSE](LICENSE)). Оригинальный
+английский README сохранён как [README-EN.md](README-EN.md).
 
-    nc remote-dump1090.example.net 30002 | nc localhost 30001
+Дополнения этого форка (ASTERIX Cat 021/023/247, вход HackRF, C++ wrapper,
+тесты) — по мотивам Eurocontrol ASTERIX Part 12/16/20 и документации
+HackRF. Форк такой же хоббийный, как и оригинал: присылайте pull request'ы.
 
-It is important to note that what is received via port 30001 is also
-broadcasted to clients listening to port 30002.
-
-In general everything received from port 30001 is handled exactly like the
-normal traffic from RTL devices or from file when --ifile is used.
-
-It is possible to use Dump1090 just as an hub using --ifile with /dev/zero
-as argument as in the following example:
-
-    ./dump1090 --net-only
-
-Or alternatively to see what's happening on the screen:
-
-    ./dump1090 --net-only --interactive
-
-Then you can feed it from different data sources from the internet.
-
-Port 30003
 ---
 
-Connected clients are served with messages in SBS1 (BaseStation) format,
-similar to:
+## 12. Примеры использования
 
-    MSG,4,,,738065,,,,,,,,420,179,,,0,,0,0,0,0
-    MSG,3,,,738065,,,,,,,35000,,,34.81609,34.07810,,,0,0,0,0
+### 12.1 Базовый приём с RTL-SDR
 
-This can be used to feed data to various sharing sites without the need to use another decoder.
+```sh
+./dump1090                 # приём с первого RTL-устройства, печать сообщений
+./dump1090 --raw           # только hex-значения сообщений
+./dump1090 --interactive   # обновляемый список бортов на экране
+./dump1090 --interactive --metric --interactive-rows 30
+```
 
-Antenna
+### 12.2 Карта в браузере
+
+```sh
+./dump1090 --net           # или --interactive --net
+# затем откройте http://localhost:8080
+```
+
+Другие порты — опциями `--net-http-port`, `--net-ro-port`,
+`--net-sbs-port`, `--net-ri-port` (см. раздел 6).
+
+### 12.3 ASTERIX на коллектор (unicast)
+
+```sh
+./dump1090 --net --interactive \
+    --asterix-out 10.1.2.3:61021 --asterix-sac 0 --asterix-sic 1
+```
+
+Периодические отчёты станции настраиваются отдельно:
+`--asterix-cat23 10` (статус каждые 10 с), `--asterix-cat247 120`,
+`--asterix-cat247 0` — отключить объявления версий. Принять поток можно
+минимальным приёмником из 12.12 или демо `dump1090pp` из 12.11.
+
+### 12.4 ASTERIX в multicast
+
+```sh
+./dump1090 --net --interactive \
+    --asterix-out 239.192.1.21:61021 --asterix-ttl 1
+```
+
+`--asterix-ttl 1` — локальная сеть (по умолчанию); для маршрутизации между
+подсетями увеличьте TTL. Loopback включён: слушатели на том же хосте
+получат поток.
+
+### 12.5 Ретранслятор без приёмника: режим net-only
+
+Сервер без приёмника (или приёмник занят другим процессом): декодер
+работает от данных, которые ему подают по TCP 30001, и раздаёт ASTERIX:
+
+```sh
+./dump1090 --net-only --quiet --asterix-out 127.0.0.1:61021
+```
+
+Питание — любым способом из 12.6.
+
+### 12.6 Подача готовых сообщений на TCP-порт 30001
+
+Одно сообщение вручную (формат — как raw-выход порта 30002):
+
+```sh
+(printf '*8D451E8B99019699C00B0A81F36E;\n'; sleep 5) | nc localhost 30001
+```
+
+Объединение удалённой станции с локальной:
+
+```sh
+nc remote-dump1090.example.net 30002 | nc localhost 30001
+```
+
+Синтетический поток из двух бортов (72 сообщения, CRC и CPR корректны) —
+встроенный генератор теста:
+
+```sh
+python3 tools/asterix_test.py --feed-only
+```
+
+Всё принятое через 30001 обрабатывается как обычный трафик с приёмника и
+ретранслируется в порты 30002/30003 и в ASTERIX.
+
+### 12.7 Приём с HackRF One и PortaPack
+
+```sh
+./dump1090 --device-type hackrf --interactive --net \
+    --hackrf-lna 32 --hackrf-vga 30 \
+    --asterix-out 127.0.0.1:61021
+```
+
+Слабый сигнал / маленькая антенна — поднять усиление и включить
+предусилитель: `--hackrf-lna 40 --hackrf-vga 62 --hackrf-amp`. Сдвиг
+гетеродина против DC-спайка: `--hackrf-offset 500000` (по умолчанию;
+`0` — гетеродин ровно на 1090 МГц; подробнее — раздел 3.4).
+
+PortaPack сначала переведите в режим HackRF: приложение **HackRF** на
+устройстве, затем переподключить USB (раздел 3.2).
+
+### 12.8 Пайплайн hackrf_transfer без пересборки
+
+```sh
+make iq_shift s8tou8
+
+# готовый пайплайн (параметры — переменными окружения):
+LNA=40 VGA=20 tools/hackrf_feed.sh --interactive --net \
+    --asterix-out 127.0.0.1:61021
+
+# то же вручную:
+hackrf_transfer -r - -f 1090500000 -s 2000000 -a 0 -l 40 -g 20 -p 0 \
+    | ./iq_shift --shift 500000 \
+    | ./dump1090 --ifile - --net --interactive --asterix-out 127.0.0.1:61021
+```
+
+Старое поведение (гетеродин ровно на 1090 МГц, только конвертация
+signed → unsigned): `OFFSET=0 tools/hackrf_feed.sh ...` или
+`hackrf_transfer ... -f 1090000000 ... | ./s8tou8 | ./dump1090 --ifile -`.
+
+### 12.9 Записи IQ: приём из файла и stdin
+
+Запись принимается как с RTL-SDR (`rtl_sdr`), так и из пайплайна HackRF
+через `s8tou8`:
+
+```sh
+rtl_sdr -f 1090000000 -s 2000000 -g 50 capture.u8
+./dump1090 --ifile capture.u8 --stats      # статистика вместо печати
+
+./dump1090 --ifile testfiles/modes1.bin    # короткий образец из комплекта
+./dump1090 --ifile capture.u8 --loop       # по кругу (демонстрация)
+cat capture.u8 | ./dump1090 --ifile -      # из stdin
+
+cat big.u8 | ./dump1090 --snip 25 > small.u8   # вырезать тишину из записи
+```
+
+### 12.10 Проверка без приёмника
+
+```sh
+make NOHW=1
+python3 tools/asterix_test.py          # E2E: DF17 → ASTERIX по UDP, ALL CHECKS PASSED
+python3 tools/asterix_test.py --capture /tmp/asterix.pcap   # + захват для Wireshark
+make NOHW=1 dump1090pp
+python3 tools/adsb_iq_test.py          # полный радиотракт: IQ → демодуляция → ASTERIX
+```
+
+### 12.11 C++ wrapper: запуск и проверка
+
+```sh
+make libdump1090.a dump1090pp
+
+./dump1090pp --device                      # RTL-SDR (если есть)
+./dump1090pp --hackrf --lna 32 --vga 30 --offset 500000   # HackRF
+./dump1090pp --ifile capture.u8            # воспроизведение записи
+./dump1090pp 30 --asterix-out 127.0.0.1:61021   # net-only, снять 30 с
+python3 tools/asterix_test.py --feed-only   # и подать синтетический поток
+```
+
+Демо печатает список бортов (`-- tracked aircraft: N`) и читаемое
+донесение Cat 021 по каждому блоку. Встраивание в свою программу —
+минимальный код в разделе 5.
+
+### 12.12 Минимальный приёмник ASTERIX на Python
+
+```python
+import socket
+
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("0.0.0.0", 61021))
+while True:
+    data, addr = s.recvfrom(2048)
+    cat, ln = data[0], int.from_bytes(data[1:3], "big")
+    if cat == 21 and len(data) == ln:
+        # I021/010 всегда первый элемент; адрес цели — по FSPEC
+        print(f"Cat 021 от {addr[0]}: {data.hex().upper()}")
+```
+
+Полный разбор (позиция, эшелон, скорость, позывной) см. в
+`tools/asterix_test.py` (функции `parse_cat21`, `parse_cat23`,
+`parse_cat247`) и в `cpp/dump1090pp_example.cpp`.
+
+### 12.13 Просмотр потока в Wireshark
+
+```sh
+python3 tools/asterix_test.py --capture /tmp/asterix_capture.pcap
+wireshark /tmp/asterix_capture.pcap
+```
+
+Каждый ASTERIX-блок передаётся одним UDP-датаграммой; dissector ASTERIX
+показывает FSPEC и все элементы Cat 021/023/247 (при необходимости
+назначьте декодер вручную: Decode As → ASTERIX).
+
 ---
 
-Mode S messages are transmitted in the 1090 Mhz frequency. If you have a decent
-antenna you'll be able to pick up signals from aircrafts pretty far from your
-position, especially if you are outdoor and in a position with a good sky view.
-
-You can easily build a very cheap antenna following the instructions at:
-
-    http://antirez.com/news/46
-
-With this trivial antenna I was able to pick up signals of aircrafts 200+ Km
-away from me.
-
-If you are interested in a more serious antenna check the following
-resources:
-
-* http://gnuradio.org/data/grcon11/06-foster-adsb.pdf
-* http://www.lll.lu/~edward/edward/adsb/antenna/ADSBantenna.html
-* http://modesbeast.com/pix/adsb-ant-drawing.gif
-
-Aggressive mode
----
-
-With --aggressive it is possible to activate the *aggressive mode* that is a
-modified version of the Mode S packet detection and decoding.
-The aggressive mode uses more CPU usually (especially if there are many planes
-sending DF17 packets), but can detect a few more messages.
-
-The algorithm in aggressive mode is modified in the following ways:
-
-* Up to two demodulation errors are tolerated (adjacent entries in the magnitude
-  vector with the same height). Normally only messages without errors are
-  checked.
-* It tries to fix DF17 messages trying every two bits combination.
-
-The use of aggressive mode is only advised in places where there is low traffic
-in order to have a chance to capture some more messages.
-
-Debug mode
----
-
-The Debug mode is a visual help to improve the detection algorithm or to
-understand why the program is not working for a given input.
-
-In this mode messages are displayed in an ASCII-art style graphical
-representation, where the individual magnitude bars sampled at 2Mhz are
-displayed.
-
-An index shows the sample number, where 0 is the sample where the first
-Mode S peak was found. Some additional background noise is also added
-before the first peak to provide some context.
-
-To enable debug mode and check what combinations of packets you can
-log, use `dump1090 --help` to obtain a list of available debug flags.
-
-Debug mode includes an optional javascript output that is used to visualize
-packets using a web browser, you can use the file debug.html under the
-'tools' directory to load the generated frames.js file.
-
-How this program works?
----
-
-The code is very documented and written in order to be easy to understand.
-For the diligent programmer with a Mode S specification on his hands it
-should be trivial to understand how it works.
-
-The algorithms I used were obtained basically looking at many messages
-as displayed using a throw-away SDL program, and trying to model the algorithm
-based on how the messages look graphically.
-
-How to test the program?
----
-
-If you have an RTLSDR device and you happen to be in an area where there
-are aircrafts flying over your head, just run the program and check for signals.
-
-However if you don't have an RTLSDR device, or if in your area the presence
-of aircrafts is very limited, you may want to try the sample file distributed
-with the Dump1090 distribution under the "testfiles" directory.
-
-Just run it like this:
-
-    ./dump1090 --ifile testfiles/modes1.bin
-
-What is --snip mode?
----
-
-It is just a simple filter that will get raw IQ 8 bit samples in input
-and will output a file missing all the parts of the file where I and Q
-are lower than the specified <level> for more than 32 samples.
-
-Use it like this:
-
-    cat big.bin | ./dump1090 --snip 25 > small.bin
-
-I used it in order to create a small test file to include inside this
-program source code distribution.
-
-Contributing
----
-
-Dump1090 was written during some free time during xmas 2012, it is an hobby
-project so I'll be able to address issues and improve it only during
-free time, however you are encouraged to send pull requests in order to
-improve the program. A good starting point can be the TODO list included in
-the source distribution.
-
-Credits
----
-
-Dump1090 was written by Salvatore Sanfilippo <antirez@gmail.com> and the
-other contributors that sent patches over the time (check the commits history
-for more information) and it is released under the BSD three clause license.
+*dump1090 © 2012–2013 Salvatore Sanfilippo, BSD 3-Clause; дополнения
+форка распространяются на тех же условиях.*

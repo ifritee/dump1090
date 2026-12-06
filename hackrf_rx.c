@@ -130,7 +130,7 @@ int modesInitHackRF(void) {
 
     /* The offset must keep the signal well inside the sampled band:
      * |offset| is checked against the Nyquist limit; in practice stay
-     * in the 300-600 kHz range (see README_RU.md, section 4.1). */
+     * in the 300-600 kHz range (see README.md, section 3.4). */
     if (Modes.hackrf_freq_offset <= -MODES_DEFAULT_RATE/2 ||
         Modes.hackrf_freq_offset >= MODES_DEFAULT_RATE/2) {
         fprintf(stderr, "HackRF: --hackrf-offset %d Hz is out of range;"
