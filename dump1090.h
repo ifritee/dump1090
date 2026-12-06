@@ -74,6 +74,13 @@ extern "C" {
 #define MODES_UNIT_FEET 0
 #define MODES_UNIT_METERS 1
 
+/* Receiver type (Modes.device_type / Modes.device_used); see the
+ * --device-type option and modesInitInput() in dump1090.c.
+ * HackRF / PortaPack input: hackrf_rx.c (built with -DHAVE_HACKRF). */
+#define MODES_DEVICE_AUTO   0   /* RTLSDR first, then HackRF. */
+#define MODES_DEVICE_RTLSDR 1
+#define MODES_DEVICE_HACKRF 2
+
 #define MODES_MAX_BITERRORS 2     /* Maximum correctable bit errors. */
 /* Number of entries in error syndrome table:
  * Single bit errors: 107 (bits 5-111)
@@ -159,6 +166,15 @@ struct modesState {
     rtlsdr_dev_t *dev;
     int freq;
     int ppm_error;
+
+    /* Receiver selection and HackRF options (see hackrf_rx.c).
+     * device_type selects the receiver (default MODES_DEVICE_AUTO);
+     * device_used is set by modesInitInput() to what actually opened. */
+    int device_type;
+    int device_used;
+    int hackrf_lna_gain;           /* --hackrf-lna, dB (default 32). */
+    int hackrf_vga_gain;           /* --hackrf-vga, dB (default 30). */
+    int hackrf_amp;                /* --hackrf-amp: ~11 dB RF amp. */
 
     /* Networking */
     char aneterr[ANET_ERR_LEN];
@@ -338,6 +354,16 @@ void useModesMessage(struct modesMessage *mm);
 int fixBitErrors(unsigned char *msg, int bits, int maxfix, int *fixedbits);
 void modesInitErrorInfo(void);
 int modesMessageLenByType(int type);
+
+/* Receiver: async device callback shared by the RTLSDR path and the
+ * HackRF input (hackrf_rx.c).  The buffer holds 'len' bytes of
+ * interleaved unsigned 8-bit I/Q samples. */
+void modesDeviceCallback(unsigned char *buf, uint32_t len, void *ctx);
+
+/* Open the receiver selected by Modes.device_type (see dump1090.c);
+ * sets Modes.device_used and returns 0, or -1 with a message on
+ * stderr when no receiver is available. */
+int modesInitInput(void);
 void sigWinchCallback(int sig);
 int getTermRows();
 void decodeCPRSurface(struct aircraft *a, int fflag, int raw_lat, int raw_lon);

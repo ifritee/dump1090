@@ -213,6 +213,11 @@ static void usage(void) {
     "                         input TCP port, one '*HEX;' message per line\n"
     "  --device               read from the RTLSDR receiver (needs a build\n"
     "                         with RTLSDR support)\n"
+    "  --hackrf               read from a HackRF One / PortaPack in HackRF mode\n"
+    "                         (needs a build with libhackrf support)\n"
+    "  --lna <db>             HackRF LNA gain, 0-40 dB in 8 dB steps (default 32)\n"
+    "  --vga <db>             HackRF VGA gain, 0-62 dB in 2 dB steps (default 30)\n"
+    "  --amp                  enable the HackRF front-end RF amplifier\n"
     "  --ifile <file>         read I/Q samples from a file ('-' = stdin)\n\n"
     "ASTERIX output (default: UDP 127.0.0.1:61021):\n"
     "  --asterix-out <h:p>    UDP destination; 'none' disables the UDP output\n"
@@ -232,7 +237,8 @@ static void usage(void) {
     "  --help                 this help\n"
     "  seconds                run duration, 0 = until Ctrl+C (default 30)\n\n"
     "Examples:\n"
-    "  ./dump1090pp --device --asterix-out 127.0.0.1:61021 --asterix-sic 1\n"
+    "  ./dump1090pp --hackrf --asterix-out 127.0.0.1:61021\n"
+    "  ./dump1090pp --device --asterix-out 127.0.0.1:61021\n"
     "  ./dump1090pp 60 &\n"
     "     python3 tools/asterix_test.py --feed-only   # feed TCP port 30001\n");
 }
@@ -255,6 +261,18 @@ int main(int argc, char** argv) {
         } else if (a == "--device") {
             netOnly = false;
             cfg.use_device = true;
+        } else if (a == "--hackrf") {
+            netOnly = false;
+            cfg.device_type = "hackrf";
+            cfg.use_device = true;
+        } else if (a == "--lna" && val) {
+            i++;
+            cfg.hackrf_lna_db = std::atoi(val);
+        } else if (a == "--vga" && val) {
+            i++;
+            cfg.hackrf_vga_db = std::atoi(val);
+        } else if (a == "--amp") {
+            cfg.hackrf_amp = true;
         } else if (a == "--ifile" && val) {
             i++;
             netOnly = false;
@@ -365,6 +383,10 @@ int main(int argc, char** argv) {
     std::printf("  input  : ");
     if (!cfg.input_file.empty())
         std::printf("I/Q samples from file '%s'\n", cfg.input_file.c_str());
+    else if (cfg.device_type == "hackrf")
+        std::printf("HackRF One / PortaPack (LNA %d dB, VGA %d dB%s)\n",
+                    cfg.hackrf_lna_db, cfg.hackrf_vga_db,
+                    cfg.hackrf_amp ? ", RF amp on" : "");
     else if (cfg.use_device)
         std::printf("RTLSDR receiver\n");
     else
@@ -400,10 +422,10 @@ int main(int argc, char** argv) {
             hinted = true;
             std::printf("-- hint: no Mode S messages received on TCP port %d "
                         "after %d s.\n", cfg.net_ri_port, i / 10);
-            std::printf("   connect a data source to this port (one "
-                        "'*HEX;' per line), or restart\n");
-            std::printf("   this demo with --device to read from an RTLSDR "
-                        "receiver.\n");
+            std::printf("   connect a data source to this port (one\n"
+                        "   '*HEX;' per line), or restart this demo with\n"
+                        "   --hackrf / --device for a receiver, or --ifile\n"
+                        "   to replay an I/Q capture.\n");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

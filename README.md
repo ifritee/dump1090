@@ -3,6 +3,28 @@ Dump1090 README
 
 Dump 1090 is a Mode S decoder specifically designed for RTLSDR devices.
 
+About this fork
+---
+
+This fork adds the following on top of the original dump1090 (full
+documentation in Russian: `README_RU.md`):
+
+* **ASTERIX output over UDP**: Eurocontrol Cat 021 v2.1 ADS-B target
+  reports, Cat 023 v1.2 station/service status, Cat 247 v1.2 version
+  number announcement (`--asterix-out 127.0.0.1:61021`).
+* **HackRF One / PortaPack input** in addition to RTLSDR (libhackrf,
+  auto-detected at build time; `--device-type hackrf`), or feed it via
+  `tools/hackrf_feed.sh` (`hackrf_transfer | s8tou8 | dump1090 --ifile -`).
+  A PortaPack must be switched to HackRF mode first (run the HackRF
+  application on it, then replug USB).
+* **C++11 wrapper** `cpp/dump1090pp.hpp` (class `dump1090::Dump1090`) to
+  embed the decoder with ASTERIX and aircraft-list callbacks; demo
+  program `dump1090pp`.
+* **Build without librtlsdr** (`make NOHW=1`), end-to-end tests without
+  a receiver (`tools/asterix_test.py`, `tools/adsb_iq_test.py`), and a
+  fix for an upstream bug that dropped the final partial block of every
+  `--ifile` capture longer than one 256 KiB block.
+
 The main features are:
 
 * Robust decoding of weak messages, with Dump1090 many users observed

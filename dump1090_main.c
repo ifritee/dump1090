@@ -48,6 +48,25 @@ int main(int argc, char **argv) {
 
         if (!strcmp(argv[j],"--device-index") && more) {
             Modes.dev_index = atoi(argv[++j]);
+        } else if (!strcmp(argv[j],"--device-type") && more) {
+            char *t = argv[++j];
+            if (!strcmp(t,"auto")) {
+                Modes.device_type = MODES_DEVICE_AUTO;
+            } else if (!strcmp(t,"rtlsdr")) {
+                Modes.device_type = MODES_DEVICE_RTLSDR;
+            } else if (!strcmp(t,"hackrf")) {
+                Modes.device_type = MODES_DEVICE_HACKRF;
+            } else {
+                fprintf(stderr,"Unknown device type '%s' "
+                    "(use rtlsdr, hackrf or auto).\n",t);
+                exit(1);
+            }
+        } else if (!strcmp(argv[j],"--hackrf-lna") && more) {
+            Modes.hackrf_lna_gain = atof(argv[++j]);
+        } else if (!strcmp(argv[j],"--hackrf-vga") && more) {
+            Modes.hackrf_vga_gain = atof(argv[++j]);
+        } else if (!strcmp(argv[j],"--hackrf-amp")) {
+            Modes.hackrf_amp = 1;
         } else if (!strcmp(argv[j],"--gain") && more) {
             Modes.gain = atof(argv[++j])*10; /* Gain is in tens of DBs */
         } else if (!strcmp(argv[j],"--enable-agc")) {

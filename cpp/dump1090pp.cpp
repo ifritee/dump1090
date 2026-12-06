@@ -48,7 +48,12 @@ Dump1090::Config::Config()
       cat23_interval_sec(5), cat247_interval_sec(60), multicast_ttl(1),
       net_only(true), enable_net(true),
       net_ro_port(30002), net_ri_port(30001), net_sbs_port(30003),
-      net_http_port(8080), check_crc(true), quiet(true) {}
+      net_http_port(8080), check_crc(true), quiet(true) {
+    device_type = "";
+    hackrf_lna_db = 32;
+    hackrf_vga_db = 30;
+    hackrf_amp = false;
+}
 
 Dump1090::Dump1090()
     : running_(false), run_result_(0), s_cat21(0), s_cat23(0), s_cat247(0),
@@ -167,7 +172,23 @@ bool Dump1090::start(std::string* err) {
     Modes.check_crc = cfg_.check_crc ? 1 : 0;
     Modes.quiet = cfg_.quiet ? 1 : 0;
 
-    /* Input source, by priority: file, RTLSDR device, network-only.
+    /* Receiver type (MODES_DEVICE_* in dump1090.h); must be set after
+     * modesInitConfig(), which resets the defaults. */
+    if (cfg_.device_type == "") {
+        Modes.device_type = MODES_DEVICE_AUTO;
+    } else if (cfg_.device_type == "rtlsdr") {
+        Modes.device_type = MODES_DEVICE_RTLSDR;
+    } else if (cfg_.device_type == "hackrf") {
+        Modes.device_type = MODES_DEVICE_HACKRF;
+    } else {
+        if (err) *err = "device_type must be \"\", \"rtlsdr\" or \"hackrf\"";
+        return false;
+    }
+    Modes.hackrf_lna_gain = cfg_.hackrf_lna_db;
+    Modes.hackrf_vga_gain = cfg_.hackrf_vga_db;
+    Modes.hackrf_amp = cfg_.hackrf_amp ? 1 : 0;
+
+    /* Input source, by priority: file, receiver, network-only.
      * (see the comments in dump1090pp.hpp). */
     Modes.net = cfg_.enable_net ? 1 : 0;
     Modes.net_only = 0;
@@ -180,7 +201,7 @@ bool Dump1090::start(std::string* err) {
         }
         std::memcpy(file, cfg_.input_file.c_str(), n + 1);
         Modes.filename = file;
-    } else if (!cfg_.use_device) {
+    } else if (!cfg_.use_device && cfg_.device_type.empty()) {
         Modes.net_only = cfg_.net_only ? 1 : 0;
     }
     if (Modes.net_only) Modes.net = 1;

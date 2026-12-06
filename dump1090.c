@@ -45,6 +45,7 @@
 #include <sys/select.h>
 #include "dump1090.h"
 #include "asterix.h"
+#include "hackrf_rx.h"
 #ifndef NO_RTLSDR
 #include "rtl-sdr.h"
 #endif
@@ -107,6 +108,13 @@ void modesInitConfig(void) {
     Modes.ppm_error = 0;
 
     Modes.quiet = 0;
+
+    /* Receiver selection and HackRF input options (hackrf_rx.c). */
+    Modes.device_type = MODES_DEVICE_AUTO;
+    Modes.device_used = 0;
+    Modes.hackrf_lna_gain = 32;
+    Modes.hackrf_vga_gain = 30;
+    Modes.hackrf_amp = 0;
 
     /* ASTERIX output defaults (implemented in asterix.c). */
     Modes.asterix_out = NULL;
@@ -243,13 +251,48 @@ int modesInitRTLSDR(void) {
     return 0;
 }
 
+/* Select and open the receiver according to Modes.device_type: automatic
+ * (RTLSDR first, then HackRF) or an explicit type.  Sets Modes.device_used
+ * to what was actually opened.  Returns 0 on success, -1 with a message
+ * on stderr when no receiver is available. */
+int modesInitInput(void) {
+    int type = Modes.device_type;
+
+    if (type == MODES_DEVICE_AUTO || type == MODES_DEVICE_RTLSDR) {
+#ifndef NO_RTLSDR
+        if (modesInitRTLSDR() == 0) {
+            Modes.device_used = MODES_DEVICE_RTLSDR;
+            return 0;
+        }
+#endif
+        if (type == MODES_DEVICE_RTLSDR) return -1;   /* No fallback. */
+    }
+#ifdef HAVE_HACKRF
+    if (type == MODES_DEVICE_AUTO || type == MODES_DEVICE_HACKRF) {
+        if (modesInitHackRF() == 0) {
+            Modes.device_used = MODES_DEVICE_HACKRF;
+            return 0;
+        }
+        if (type == MODES_DEVICE_HACKRF) return -1;    /* No fallback. */
+    }
+#else
+    if (type == MODES_DEVICE_HACKRF)
+        fprintf(stderr, "This build of dump1090 has no HackRF support "
+                        "(compiled without libhackrf). Install libhackrf-dev "
+                        "and rebuild, or remove NOHACKRF=1.\n");
+#endif
+    fprintf(stderr, "No usable input receiver: connect an RTLSDR dongle or "
+                    "a HackRF / PortaPack, or use --net-only / --ifile.\n");
+    return -1;
+}
+
 /* We use a thread reading data in background, while the main thread
  * handles decoding and visualization of data to the user.
  *
- * The reading thread calls the RTLSDR API to read data asynchronously, and
- * uses a callback to populate the data buffer.
- * A Mutex is used to avoid races with the decoding thread. */
-void rtlsdrCallback(unsigned char *buf, uint32_t len, void *ctx) {
+ * The RTLSDR asynchronous read and the HackRF input (hackrf_rx.c) both
+ * deliver their buffers here, and a Mutex is used to avoid races with
+ * the decoding thread. */
+void modesDeviceCallback(unsigned char *buf, uint32_t len, void *ctx) {
     MODES_NOTUSED(ctx);
 
     pthread_mutex_lock(&Modes.data_mutex);
@@ -268,10 +311,12 @@ void rtlsdrCallback(unsigned char *buf, uint32_t len, void *ctx) {
 /* This is used when --ifile is specified in order to read data from file
  * instead of using an RTLSDR device. */
 void readDataFromFile(void) {
+    int delivered_any = 0;   /* At least one block handed to the decoder. */
     pthread_mutex_lock(&Modes.data_mutex);
     while(1) {
         ssize_t nread, toread;
         unsigned char *p;
+        int got = 0;       /* Fresh bytes read into this block. */
 
         if (Modes.data_ready) {
             pthread_cond_wait(&Modes.data_cond,&Modes.data_mutex);
@@ -309,6 +354,24 @@ void readDataFromFile(void) {
             }
             p += nread;
             toread -= nread;
+            got = 1;
+        }
+        /* On EOF without any fresh data, everything has been delivered
+         * already: stop reading here instead of delivering silent padding
+         * blocks forever.  The decoder loop exits as soon as it sees
+         * Modes.exit with no pending block (see dump1090Run).  Deliver
+         * one silent block only when nothing was ever delivered (an empty
+         * input), so the decoder never waits forever. */
+        if (Modes.exit && !got) {
+            if (delivered_any) {
+                pthread_mutex_unlock(&Modes.data_mutex);
+                return;
+            }
+            memset(p,127,toread);
+            Modes.data_ready = 1;
+            pthread_cond_signal(&Modes.data_cond);
+            pthread_mutex_unlock(&Modes.data_mutex);
+            return;
         }
         if (toread) {
             /* Not enough data on file to fill the buffer? Pad with
@@ -316,6 +379,7 @@ void readDataFromFile(void) {
             memset(p,127,toread);
         }
         Modes.data_ready = 1;
+        delivered_any = 1;
         /* Signal to the other thread that new data is ready */
         pthread_cond_signal(&Modes.data_cond);
     }
@@ -327,11 +391,21 @@ void *readerThreadEntryPoint(void *arg) {
     MODES_NOTUSED(arg);
 
     if (Modes.filename == NULL) {
+        /* The HackRF input runs its own libhackrf callback thread and is
+         * stopped from hackrfRxWait() when Modes.exit is set; the RTLSDR
+         * blocks below in its own async read loop. */
+#ifdef HAVE_HACKRF
+        if (Modes.device_used == MODES_DEVICE_HACKRF) {
+            hackrfRxWait();
+        } else
+#endif
+        {
 #ifndef NO_RTLSDR
-        rtlsdr_read_async(Modes.dev, rtlsdrCallback, NULL,
+            rtlsdr_read_async(Modes.dev, modesDeviceCallback, NULL,
                               MODES_ASYNC_BUF_NUMBER,
                               MODES_DATA_LEN);
 #endif
+        }
     } else {
         readDataFromFile();
     }
@@ -2614,6 +2688,14 @@ int getTermRows() {
 void showHelp(void) {
     printf(
 "--device-index <index>   Select RTL device (default: 0).\n"
+"--device-type <type>     Receiver type: 'rtlsdr', 'hackrf' or 'auto'\n"
+"                         (default auto: RTLSDR first, then HackRF).\n"
+#ifdef HAVE_HACKRF
+"--hackrf-lna <db>        HackRF LNA (IF) gain, 0-40 dB in 8 dB steps (default 32).\n"
+"--hackrf-vga <db>        HackRF baseband (VGA) gain, 0-62 dB in 2 dB steps (default 30).\n"
+"--hackrf-amp             Enable the HackRF front-end RF amplifier (~11 dB).\n"
+#endif
+
 "--gain <db>              Set gain (default: max gain. Use -100 for auto-gain).\n"
 "--enable-agc             Enable the Automatic Gain Control (default: off).\n"
 "--freq <hz>              Set frequency (default: 1090 Mhz).\n"
@@ -2710,7 +2792,7 @@ int dump1090Run(void) {
         if (!Modes.quiet)
             fprintf(stderr,"Net-only mode, no RTL device or file open.\n");
     } else if (Modes.filename == NULL) {
-        if (modesInitRTLSDR() == -1) return -1;
+        if (modesInitInput() == -1) return -1;
     } else {
         if (Modes.filename[0] == '-' && Modes.filename[1] == '\0') {
             Modes.fd = STDIN_FILENO;
@@ -2719,7 +2801,16 @@ int dump1090Run(void) {
             return -1;
         }
     }
-    if (Modes.net && modesInitNet() == -1) return -1;
+    if (Modes.net && modesInitNet() == -1) {
+        /* Release the receiver we may have just opened. */
+#ifdef HAVE_HACKRF
+        if (Modes.device_used == MODES_DEVICE_HACKRF) hackrfInputShutdown();
+#endif
+#ifndef NO_RTLSDR
+        if (Modes.dev != NULL) rtlsdr_close(Modes.dev);
+#endif
+        return -1;
+    }
 
     /* Set up the ASTERIX output (no-op without --asterix-out). */
     asterixInit();
@@ -2758,7 +2849,18 @@ int dump1090Run(void) {
         detectModeS(Modes.magnitude, Modes.data_len/2);
         backgroundTasks();
         pthread_mutex_lock(&Modes.data_mutex);
-        if (Modes.exit) break;
+        /* Exit only when no delivered block is left unprocessed: the
+         * reader sets Modes.exit on EOF *before* delivering the final,
+         * usually partial, block -- honour it only after consuming that
+         * block (the original code dropped it, silently losing up to
+         * MODES_DATA_LEN samples at the end of every --ifile capture
+         * longer than one block). */
+        if (Modes.exit && !Modes.data_ready) {
+            /* Leave the mutex free: an embedding process (the C++ wrapper)
+             * may start the decoder again. */
+            pthread_mutex_unlock(&Modes.data_mutex);
+            break;
+        }
     }
 
     /* If --ifile and --stats were given, print statistics. */
@@ -2777,6 +2879,9 @@ int dump1090Run(void) {
             Modes.stat_goodcrc + Modes.stat_fixed);
     }
 
+#ifdef HAVE_HACKRF
+    if (Modes.device_used == MODES_DEVICE_HACKRF) hackrfInputShutdown();
+#endif
 #ifndef NO_RTLSDR
     if (Modes.dev != NULL) rtlsdr_close(Modes.dev);
 #endif

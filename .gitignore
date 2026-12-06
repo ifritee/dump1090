@@ -2,6 +2,7 @@
 dump1090
 dump1090pp
 libdump1090.a
+s8tou8
 testfiles/*.bin
 misc
 frames.js
