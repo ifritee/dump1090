@@ -184,7 +184,8 @@
         const updatePlaneInfo = (newPlane) => {
             // Exit if new plane is not found, or if we're currently showing "Copied!" feedback
             if (!newPlane || copyingHex === newPlane.hex) return;
-
+            let speed = newPlane.speed == null ? null : Math.round(newPlane.speed * 0.514444);
+            let altitude = newPlane.altitude == null ? null : Math.round(newPlane.altitude * 0.3048);
             // Update selected plane info
             const el = document.getElementById('planeInfo');
             el.innerHTML = `
@@ -193,11 +194,11 @@
                 <div class="info-panel__grid">
                     <div class="info-panel__item">
                         <span class="info-panel__label">Altitude</span>
-                        <span class="info-panel__value" data-copy="${newPlane.altitude ?? '—'}" onclick="copyField(this)" title="Click to copy">${newPlane.altitude ?? '—'} ft</span>
+                        <span class="info-panel__value" data-copy="${altitude ?? '—'}" onclick="copyField(this)" title="Click to copy">${altitude ?? '—'} ft</span>
                     </div>
                     <div class="info-panel__item">
                         <span class="info-panel__label">Speed</span>
-                        <span class="info-panel__value" data-copy="${newPlane.speed ?? '—'}" onclick="copyField(this)" title="Click to copy">${newPlane.speed ?? '—'} kts</span>
+                        <span class="info-panel__value" data-copy="${speed ?? '—'}" onclick="copyField(this)" title="Click to copy">${speed ?? '—'} m/s</span>
                     </div>
                     <div class="info-panel__item">
                         <span class="info-panel__label">Heading</span>

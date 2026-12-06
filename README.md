@@ -79,6 +79,11 @@ as [README-EN.md](README-EN.md).
 приёмников.
 
 ```sh
+# Установка и настройка модуля ядра rtl-sdr
+sudo apt install rtl-sdr librtlsdr-dev
+echo 'blacklist dvb_usb_rtl28xxu' | sudo tee /etc/modprobe.d/blacklist-rtl.conf
+sudo rmmod dvb_usb_rtl28xxu 2>/dev/null || true
+
 # обычная сборка (как в оригинале: RTL-SDR)
 make
 
@@ -94,7 +99,7 @@ make NOHW=1 NOHACKRF=1
 (`pkg-config libhackrf`); отключается ключом `NOHACKRF=1`. Для Debian/Ubuntu:
 
 ```sh
-sudo apt install libhackrf-dev
+sudo apt install libhackrf-dev hackrf
 ```
 
 Цели Makefile:

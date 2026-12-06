@@ -587,7 +587,7 @@ static void asterixSendCat23StationStatus(void) {
         if (gssp < 1) gssp = 1;
         if (gssp > 127) gssp = 127;
         astPutByte(&r.body, 0x09);
-        astPutByte(&r.body, (unsigned)gssp);
+        astPutByte(&r.body, ((unsigned)gssp << 1) & 0xFE);
     }
 
     len = astRecordToBlock(23, &r, block, sizeof(block));
