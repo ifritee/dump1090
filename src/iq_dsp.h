@@ -1,5 +1,5 @@
 /* iq_dsp.h -- offset tuning DSP shared by the HackRF input (hackrf_rx.c)
- * and the tools/iq_shift.c pipeline helper.
+ * and the src/tools/iq_shift.c pipeline helper.
  *
  * The HackRF is a zero-IF (direct conversion) receiver: whatever sits at
  * the tuned frequency lands at 0 Hz in the baseband, right on top of

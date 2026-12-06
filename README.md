@@ -17,9 +17,9 @@ ADS-B-станцию с «промышленным» выходом: трасс�
 |---|---|---|
 | 1 | Вывод трассы по UDP в формате Eurocontrol ASTERIX: **Cat 021 v2.1** (ADS-B target reports — целевые донесения), **Cat 023 v1.2** (статус станции), **Cat 247 v1.2** (объявление версий) | `--asterix-out 127.0.0.1:61021` |
 | 2 | Вход приёмника **HackRF One / PortaPack** (libhackrf) в дополнение к RTL-SDR, со сдвигом гетеродина против DC-offset | `--device-type hackrf` |
-| 3 | **C++11 wrapper** (класс `dump1090::Dump1090`): весь декодер на внутреннем потоке, колбэки на поток ASTERIX и список бортов | `cpp/dump1090pp.hpp` |
-| 4 | Сборка **без библиотек приёмников** — для серверов и встраивания (`--net-only` и `--ifile` работают полностью) | `make NOHW=1` |
-| 5 | Сквозные тесты **без приёмника**: логика ASTERIX и полный радиотракт | `tools/asterix_test.py`, `tools/adsb_iq_test.py` |
+| 3 | **C++11 wrapper** (класс `dump1090::Dump1090`): весь декодер на внутреннем потоке, колбэки на поток ASTERIX и список бортов | `src/cpp/dump1090pp.hpp` |
+| 4 | Сборка **без библиотек приёмников** — для серверов и встраивания (`--net-only` и `--ifile` работают полностью) | `cmake -B build -DNOHW=ON` |
+| 5 | Сквозные тесты **без приёмника**: логика ASTERIX и полный радиотракт | `src/tools/asterix_test.py`, `src/tools/adsb_iq_test.py` |
 
 Поведение по умолчанию (без опций `--asterix-*` и `--device-type`) полностью
 совпадает с оригинальным dump1090.
@@ -44,14 +44,14 @@ dump1090 is a minimal Mode S / ADS-B decoder by Salvatore Sanfilippo
 * **HackRF One / PortaPack input** (libhackrf, `--device-type hackrf`) with
   LO offset tuning against the zero-IF DC spike, or a plain
   `hackrf_transfer | iq_shift | dump1090 --ifile -` pipeline.
-* A **C++11 wrapper** (`cpp/dump1090pp.hpp`) to embed the decoder with
+* A **C++11 wrapper** (`src/cpp/dump1090pp.hpp`) to embed the decoder with
   ASTERIX and aircraft-list callbacks.
-* Building **without receiver libraries** (`make NOHW=1`) and
-  hardware-free end-to-end tests (`tools/asterix_test.py`,
-  `tools/adsb_iq_test.py`).
+* Building **without receiver libraries** (`cmake -B build -DNOHW=ON`) and
+  hardware-free end-to-end tests (`src/tools/asterix_test.py`,
+  `src/tools/adsb_iq_test.py`).
 
 The rest of this README is in Russian. The original English README is kept
-as [README-EN.md](README-EN.md).
+as [doc/README-EN.md](doc/README-EN.md).
 
 </details>
 
@@ -74,46 +74,73 @@ as [README-EN.md](README-EN.md).
 
 ## 1. Сборка
 
-Зависимости: gcc/g++ (или clang), make, librtlsdr (для RTL-SDR), libhackrf
-(для HackRF / PortaPack). ASTERIX, сеть и `--ifile` не требуют библиотек
-приёмников.
-
 ```sh
 # Установка и настройка модуля ядра rtl-sdr
 sudo apt install rtl-sdr librtlsdr-dev
 echo 'blacklist dvb_usb_rtl28xxu' | sudo tee /etc/modprobe.d/blacklist-rtl.conf
 sudo rmmod dvb_usb_rtl28xxu 2>/dev/null || true
+```
 
-# обычная сборка (как в оригинале: RTL-SDR)
-make
+Сборка — **CMake** (требуется версия 3.10 или новее). Зависимости:
+gcc/g++ (или clang), cmake, librtlsdr (для RTL-SDR), libhackrf
+(для HackRF / PortaPack). ASTERIX, сеть и `--ifile` не требуют библиотек
+приёмников.
+
+```sh
+# обычная сборка (как в оригинале: RTL-SDR; вход HackRF добавляется
+# автоматически, если в системе есть libhackrf)
+cmake -B build
+cmake --build build
 
 # сборка без librtlsdr (без RTL-приёмника; --net-only / --ifile / ASTERIX
 # работают; вход HackRF включается автоматически, если в системе libhackrf)
-make NOHW=1
+cmake -B build -DNOHW=ON
+cmake --build build
 
 # то же, но и без HackRF (чисто сетевая / файловая сборка)
-make NOHW=1 NOHACKRF=1
+cmake -B build -DNOHW=ON -DNOHACKRF=ON
+cmake --build build
 ```
 
-Поддержка HackRF определяется автоматически по наличию libhackrf
-(`pkg-config libhackrf`); отключается ключом `NOHACKRF=1`. Для Debian/Ubuntu:
+Обе библиотеки приёмников определяются автоматически через pkg-config
+(`librtlsdr`, `libhackrf`); результат виден в сводке в конце вывода
+`cmake -B build`. Если librtlsdr не найдена, сборка автоматически
+переходит в режим без RTL-SDR (эквивалент `-DNOHW=ON`); отсутствие libhackrf
+просто не включает вход HackRF. Явное управление — опциями `-DNOHW=ON` и
+`-DNOHACKRF=ON`. Для Debian/Ubuntu:
 
 ```sh
 sudo apt install libhackrf-dev hackrf
 ```
 
-Цели Makefile:
+Цели (все собираются сразу; отдельная цель — ключом `--target`):
 
 | Цель | Что собирает |
 |---|---|
-| `make` (all) | `dump1090` (утилита), `s8tou8`, `iq_shift` (конвертеры I/Q, см. 3.3) |
-| `make libdump1090.a` | статическая библиотека ядра декодера (без `main`) — для встраивания |
-| `make dump1090pp` | демонстрационная программа C++ wrapper (см. раздел 5) |
-| `make s8tou8` | простой конвертер signed → unsigned 8-бит I/Q |
-| `make iq_shift` | конвертер с offset tuning: DC-блокировка + обратный сдвиг частоты |
-| `make clean` | очистка артефактов |
+| `dump1090` | утилита декодера |
+| `dump1090_core` | статическая библиотека ядра `libdump1090.a` (без `main`) — для встраивания |
+| `dump1090pp` | демонстрационная программа C++ wrapper (см. раздел 5) |
+| `s8tou8` | простой конвертер signed → unsigned 8-бит I/Q |
+| `iq_shift` | конвертер с offset tuning: DC-блокировка + обратный сдвиг частоты |
+| `clean` | удаление артефактов (`cmake --build build --target clean`) |
 
-При запуске `make` печатает, включён ли вход HackRF (`-DHAVE_HACKRF`).
+```sh
+cmake --build build --target dump1090pp   # например, только демо C++ wrapper
+```
+
+Собранные исполняемые файлы лежат в `build/` (сборка вне дерева исходников).
+Сквозные тесты (раздел 7) зарегистрированы в CTest:
+
+```sh
+ctest --test-dir build               # оба теста: ASTERIX E2E + радиотракт
+ctest --test-dir build -R asterix_e2e
+```
+
+Структура каталогов: исходники — в `src/` (ядро; `src/cpp/` — C++ wrapper,
+`src/tools/` — вспомогательные утилиты и тесты), документация — в `doc/`
+(`doc/README-EN.md` — оригинальный английский README, `doc/TODO`). Файл
+`gmap.html` (карта для `--net`) остаётся в корне: декодер читает его из
+текущего каталога при запуске.
 
 ---
 
@@ -124,13 +151,13 @@ sudo apt install libhackrf-dev hackrf
 
 ```sh
 # приём с RTL-SDR + ASTERIX на коллектор
-./dump1090 --net --interactive --asterix-out 10.1.2.3:61021 --asterix-sic 1
+./build/dump1090 --net --interactive --asterix-out 10.1.2.3:61021 --asterix-sic 1
 
 # headless-ретранслятор без приёмника (питание по TCP 30001)
-./dump1090 --net-only --quiet --asterix-out 127.0.0.1:61021
+./build/dump1090 --net-only --quiet --asterix-out 127.0.0.1:61021
 
 # приём с HackRF One / PortaPack
-./dump1090 --device-type hackrf --interactive --net --asterix-out 127.0.0.1:61021
+./build/dump1090 --device-type hackrf --interactive --net --asterix-out 127.0.0.1:61021
 ```
 
 ### 2.1 Опции приёмника
@@ -181,9 +208,9 @@ Cat 021 всегда включён, если задан `--asterix-out`.
 | `--snip <уровень>` | вырезать из I/Q-файла участки тишины (пример в 12.9) |
 | `--debug <флаги>` | отладка; флаг `a` — шестнадцатеричный дамп всех переданных ASTERIX-блоков в stdout |
 
-Полный список — `./dump1090 --help`. Флаги отладки: `d/D` — кадры с
+Полный список — `./build/dump1090 --help`. Флаги отладки: `d/D` — кадры с
 ошибками/без ошибок, `c/C` — плохая/хорошая CRC, `p` — плохая преамбула,
-`n` — сеть, `j` — кадры в `frames.js` (для `tools/debug.html`), `a` — дамп
+`n` — сеть, `j` — кадры в `frames.js` (для `src/tools/debug.html`), `a` — дамп
 ASTERIX.
 
 ---
@@ -192,7 +219,7 @@ ASTERIX.
 
 ### 3.1 RTL-SDR
 
-Основной режим, как в оригинальном dump1090: `./dump1090` без аргументов
+Основной режим, как в оригинальном dump1090: `./build/dump1090` без аргументов
 берет первый RTL-устройство, выставляет максимальное усиление и слушает
 1090 МГц на 2 Мвыб/с. Настройка — опциями `--gain`, `--ppm`,
 `--enable-agc`, `--device-index` (см. 2.1).
@@ -203,9 +230,9 @@ ASTERIX.
 приёмник:
 
 ```sh
-sudo apt install libhackrf-dev        # Debian/Ubuntu
-make NOHW=1                            # или просто make, если есть librtlsdr
-./dump1090 --device-type hackrf --interactive --net \
+cmake -B build                        # или -B build -DNOHW=ON, если нет librtlsdr
+cmake --build build
+./build/dump1090 --device-type hackrf --interactive --net \
     --asterix-out 127.0.0.1:61021
 ```
 
@@ -232,17 +259,17 @@ DC-блокировку и обратный сдвиг частоты (та же
 входе), dump1090 читает с stdin:
 
 ```sh
-make iq_shift
-LNA=32 VGA=30 tools/hackrf_feed.sh --interactive --net --asterix-out 127.0.0.1:61021
+cmake --build build --target iq_shift
+LNA=32 VGA=30 src/tools/hackrf_feed.sh --interactive --net --asterix-out 127.0.0.1:61021
 ```
 
-Скрипт `tools/hackrf_feed.sh` сам настраивает `hackrf_transfer` на
+Скрипт `src/tools/hackrf_feed.sh` сам настраивает `hackrf_transfer` на
 1090 МГц + 500 кГц и запускает `iq_shift`. Эквивалент вручную:
 
 ```sh
 hackrf_transfer -r - -f 1090500000 -s 2000000 -a 0 -l 32 -g 30 -p 0 \
-    | ./iq_shift --shift 500000 \
-    | ./dump1090 --ifile - --net --interactive --asterix-out 127.0.0.1:61021
+    | ./build/iq_shift --shift 500000 \
+    | ./build/dump1090 --ifile - --net --interactive --asterix-out 127.0.0.1:61021
 ```
 
 Параметры скрипта задаются переменными окружения: `LNA` (дБ), `VGA` (дБ),
@@ -401,7 +428,8 @@ Cat 247.
    (время), I023/100 (статус станции: NOGO=0 — данные годны к
    использованию; **TSV=1** — источник времени не синхронизирован извне
    (это честно: используются системные часы); GSSP = период отчётов в
-   секундах).
+   секундах — 7 бит в старших разрядах байта, значение сдвинуто влево на
+   один бит, младший бит байта — FX=0).
 2. **Service Status** (I023/000 = 2): I023/010, I023/015 (SID=0, STYP=2 —
    ADS-B Extended Squitter), I023/070, I023/101 (конфигурация сервиса;
    RP=0 — Cat 021 передаётся по событию, фиксированный период не
@@ -411,12 +439,13 @@ Cat 247.
 PlaneTRack). Пример реального блока (12 байт):
 
 ```
-17 000C D8 00 01 01 37 79 6C 09 01
+17 000C D8 00 01 01 37 79 6C 09 02
 ```
 
 `D8` = FSPEC (010, 000, 070, 100); `00 01` = SAC/SIC; `01` = тип отчёта
-«статус станции»; `37 79 6C` = время; `09 01` = I023/100 (байт статуса с
-TSV=1 + GSSP=1 с).
+«статус станции»; `37 79 6C` = время; `09 02` = I023/100 (байт статуса с
+TSV=1 + GSSP=1 с, сдвинутый влево на один бит; младший бит — FX=0, без
+него Wireshark помечал бы пакет как malformed).
 
 ### 4.5 Cat 247 v1.2: объявление версий
 
@@ -449,7 +478,7 @@ F7 0014 F0 00 01 00 37 79 6C 03 15 02 01 17 01 02 F7 01 02
 
 ## 5. C++ wrapper
 
-`cpp/dump1090pp.hpp` — класс `dump1090::Dump1090` (C++11), который
+`src/cpp/dump1090pp.hpp` — класс `dump1090::Dump1090` (C++11), который
 запускает **весь** декодер на внутреннем потоке и отдаёт данные через
 колбэки:
 
@@ -490,19 +519,19 @@ int main() {
 ```
 
 Сборка и запуск демо `dump1090pp` (полный пример —
-`cpp/dump1090pp_example.cpp`):
+`src/cpp/dump1090pp_example.cpp`):
 
 ```sh
-make libdump1090.a dump1090pp
-./dump1090pp --device                 # с приёмником RTL-SDR (если есть)
-./dump1090pp --hackrf                 # с HackRF One / PortaPack
-./dump1090pp --ifile capture.u8       # воспроизведение I/Q-записи
-./dump1090pp 30                       # net-only: подача сообщений на TCP 30001
-python3 tools/asterix_test.py --feed-only
+cmake --build build --target dump1090pp
+./build/dump1090pp --device                 # с приёмником RTL-SDR (если есть)
+./build/dump1090pp --hackrf                 # с HackRF One / PortaPack
+./build/dump1090pp --ifile capture.u8       # воспроизведение I/Q-записи
+./build/dump1090pp 30                       # net-only: подача сообщений на TCP 30001
+python3 src/tools/asterix_test.py --feed-only
 ```
 
 Демо понимает аргументы в стиле dump1090 (полный список —
-`./dump1090pp --help`): источник данных (`--device` — RTL-SDR, `--hackrf` —
+`./build/dump1090pp --help`): источник данных (`--device` — RTL-SDR, `--hackrf` —
 HackRF с усилением `--lna`/`--vga`/`--amp` и сдвигом гетеродина `--offset`,
 `--ifile <файл>` — файл; по умолчанию `--net-only` — ожидать сообщения
 `*HEX;` на TCP 30001), выход ASTERIX (`--asterix-out`, `--asterix-sac`,
@@ -574,8 +603,10 @@ MSG,3,,,738065,,,,,,,35000,,,34.81609,34.07810,,,0,0,0,0
 ### 7.1 asterix_test.py: сквозной тест
 
 ```sh
-make NOHW=1
-python3 tools/asterix_test.py
+cmake -B build && cmake --build build
+python3 src/tools/asterix_test.py
+# или через CTest (тесты ниже регистрируются в build/ автоматически):
+ctest --test-dir build
 ```
 
 Скрипт:
@@ -588,14 +619,15 @@ python3 tools/asterix_test.py
    * Cat 021: ровно одна запись на каждое сообщение; позиция (точность
      лучше 0.001°), эшелон, вектор скорости, вертикальная скорость, NACv,
      NIC, позывной, геометрическая высота, времена, SAC/SIC;
-   * Cat 023: периодические отчёты обоих типов, GSSP;
+   * Cat 023: периодические отчёты обоих типов, GSSP (включая биты FX
+     составных элементов — их нарушение Wireshark помечает как malformed);
    * Cat 247: структура и тройка версий (21 v2.1, 23 v1.2, 247 v1.2);
 4. сохраняет захват потока в pcap (`--capture <путь>`, по умолчанию
    `/tmp/asterix_capture.pcap`) — открывается в Wireshark, dissector
    ASTERIX показывает все поля.
 
 Ожидаемый вывод завершается строкой `ALL CHECKS PASSED`. Режим
-`--feed-only` подаёт сообщения без проверок (удобно для `./dump1090pp`).
+`--feed-only` подаёт сообщения без проверок (удобно для `./build/dump1090pp`).
 
 ### 7.2 adsb_iq_test.py: тест радиотракта
 
@@ -609,7 +641,7 @@ CPR → ASTERIX»:
 2. пайплайн `s8tou8 < capture.s8 | dump1090 --ifile -` — в точности путь
    `hackrf_transfer | s8tou8 | dump1090 --ifile -` (signed-формат HackRF,
    чтение из stdin);
-3. `./dump1090pp --ifile` — C++ wrapper тем же трактом;
+3. `./build/dump1090pp --ifile` — C++ wrapper тем же трактом;
 4. `--device-type hackrf` без устройства — корректная ошибка, не зависание;
 5. `--device-type bogus` — отклонение на уровне CLI;
 6. offset tuning (раздел 3.4): запись с гетеродином +500 кГц и сильным
@@ -618,7 +650,7 @@ CPR → ASTERIX»:
 7. `iq_shift --shift 0 --no-dc` — побайтовая эквивалентность `s8tou8`.
 
 ```sh
-make NOHW=1 && make NOHW=1 dump1090pp && python3 tools/adsb_iq_test.py
+cmake -B build && cmake --build build && python3 src/tools/adsb_iq_test.py
 ```
 
 Этим же тестом проверено исправление потери последнего блока `--ifile`
@@ -630,7 +662,8 @@ make NOHW=1 && make NOHW=1 dump1090pp && python3 tools/adsb_iq_test.py
 ## 8. Ограничения и планы
 
 Реализовано и проверено тестами: Cat 021 v2.1 (стандартный набор полей),
-Cat 023 (два отчёта), Cat 247, unicast/multicast, C++ wrapper, NOHW-сборка,
+Cat 023 (два отчёта), Cat 247, unicast/multicast, C++ wrapper, сборка без
+приёмников (`-DNOHW=ON`),
 вход HackRF с offset tuning против DC-спайка (сборка и обработка ошибок
 проверены против настоящей libhackrf; тракт I/Q — включая сдвиг +500 кГц,
 DC-блокировку и ротатор — покрыт тестом 7.2; приём реального эфира
@@ -719,20 +752,22 @@ RTLSDR (librtlsdr)          HackRF (libhackrf)      файл (--ifile)
 
 | Файл | Статус | Содержание |
 |---|---|---|
-| `asterix.c` / `asterix.h` | **новый** | кодеры Cat 021 v2.1, Cat 023 v1.2, Cat 247 v1.2; UDP-отправка; hook для встраивания |
-| `hackrf_rx.c` / `hackrf_rx.h` | **новый** | вход приёмника HackRF One / PortaPack (libhackrf): 2 Мвыб/с, 8-бит I/Q; конвертация signed → unsigned «на лету»; выбор приёмника `--device-type`; offset tuning против DC-спайка (`--hackrf-offset`, DSP из `iq_dsp.h`) |
-| `iq_dsp.h` | **новый** | общая DSP-цепочка offset tuning: DC-блокер (вырез ~2 кГц на 0 Гц) + комплексный ротатор (NCO); используется нативным входом и `iq_shift` |
-| `dump1090.h` | **новый** | общие структуры (вынесены из `dump1090.c`), C-API встраивания (`dump1090Run()`, `dump1090RequestExit()`, `dump1090SetLoopHook()`), конфигурация ASTERIX и приёмника |
-| `dump1090.c` | изменён | вызов ASTERIX в `useModesMessage()`; периодика в `backgroundTasks()`; ведение списка бортов при включённом ASTERIX; метка времени сообщения; рефакторинг `main()` → `dump1090Run()`; выбор источника `modesInitInput()` (RTLSDR/HackRF); сборка без RTLSDR (`NO_RTLSDR`); декодирование позиций TC 20–22 (GNSS-высота); `--quiet`; исправлена потеря последнего блока `--ifile` |
-| `dump1090_main.c` | **новый** | разбор аргументов командной строки и `main()` (вынесен из `dump1090.c`, чтобы `libdump1090.a` не тянул второй `main()`) |
-| `Makefile` | изменён | объекты asterix/hackrf_rx/dump1090_main, автодетект libhackrf (`NOHACKRF=1` отключает), цели `libdump1090.a`, `dump1090pp`, `s8tou8`, `iq_shift`, режим `NOHW=1` |
-| `cpp/dump1090pp.hpp` / `.cpp` | **новый** | C++11 wrapper (класс `Dump1090`), включая выбор приёмника (`device_type`, усиление HackRF, offset tuning) |
-| `cpp/dump1090pp_example.cpp` | **новый** | демонстрационная программа с мини-парсером Cat 021; понимает `--hackrf`, `--device`, `--ifile` |
-| `tools/asterix_test.py` | **новый** | сквозной тест: генерация валидных DF17 → dump1090 → проверка ASTERIX по UDP, запись pcap |
-| `tools/adsb_iq_test.py` | **новый** | синтез IQ-записи (2 Мвыб/с, u8/s8) из тех же DF17 → полный радиотракт: файл, пайплайн `hackrf_transfer`/`s8tou8`/stdin, C++ wrapper; проверка offset tuning |
-| `tools/s8tou8.c` | **новый** | конвертер signed → unsigned 8-бит I/Q для пайплайна с `hackrf_transfer` |
-| `tools/iq_shift.c` | **новый** | конвертер signed → unsigned с offset tuning: DC-блокировка + обратный сдвиг частоты (та же DSP, что и в нативном входе) |
-| `tools/hackrf_feed.sh` | **новый** | готовый пайплайн `hackrf_transfer \| iq_shift \| dump1090 --ifile -`; сдвиг гетеродина — переменной `OFFSET` |
+| `src/asterix.c` / `asterix.h` | **новый** | кодеры Cat 021 v2.1, Cat 023 v1.2, Cat 247 v1.2; UDP-отправка; hook для встраивания |
+| `src/hackrf_rx.c` / `hackrf_rx.h` | **новый** | вход приёмника HackRF One / PortaPack (libhackrf): 2 Мвыб/с, 8-бит I/Q; конвертация signed → unsigned «на лету»; выбор приёмника `--device-type`; offset tuning против DC-спайка (`--hackrf-offset`, DSP из `iq_dsp.h`) |
+| `src/iq_dsp.h` | **новый** | общая DSP-цепочка offset tuning: DC-блокер (вырез ~2 кГц на 0 Гц) + комплексный ротатор (NCO); используется нативным входом и `iq_shift` |
+| `src/dump1090.h` | **новый** | общие структуры (вынесены из `dump1090.c`), C-API встраивания (`dump1090Run()`, `dump1090RequestExit()`, `dump1090SetLoopHook()`), конфигурация ASTERIX и приёмника |
+| `src/dump1090.c` | изменён | вызов ASTERIX в `useModesMessage()`; периодика в `backgroundTasks()`; ведение списка бортов при включённом ASTERIX; метка времени сообщения; рефакторинг `main()` → `dump1090Run()`; выбор источника `modesInitInput()` (RTLSDR/HackRF); сборка без RTLSDR (`NO_RTLSDR`); декодирование позиций TC 20–22 (GNSS-высота); `--quiet`; исправлена потеря последнего блока `--ifile` |
+| `src/dump1090_main.c` | **новый** | разбор аргументов командной строки и `main()` (вынесен из `dump1090.c`, чтобы `libdump1090.a` не тянул второй `main()`) |
+| `CMakeLists.txt` | **новый** (заменяет Makefile) | сборка CMake (≥ 3.10): автодетект librtlsdr/libhackrf через pkg-config, опции `-DNOHW=ON` / `-DNOHACKRF=ON`, цели `dump1090`, `dump1090_core` (`libdump1090.a`), `dump1090pp`, `s8tou8`, `iq_shift`; тесты зарегистрированы в CTest |
+| `src/cpp/dump1090pp.hpp` / `.cpp` | **новый** | C++11 wrapper (класс `Dump1090`), включая выбор приёмника (`device_type`, усиление HackRF, offset tuning) |
+| `src/cpp/dump1090pp_example.cpp` | **новый** | демонстрационная программа с мини-парсером Cat 021; понимает `--hackrf`, `--device`, `--ifile` |
+| `src/tools/asterix_test.py` | **новый** | сквозной тест: генерация валидных DF17 → dump1090 → проверка ASTERIX по UDP, запись pcap |
+| `src/tools/adsb_iq_test.py` | **новый** | синтез IQ-записи (2 Мвыб/с, u8/s8) из тех же DF17 → полный радиотракт: файл, пайплайн `hackrf_transfer`/`s8tou8`/stdin, C++ wrapper; проверка offset tuning |
+| `src/tools/s8tou8.c` | **новый** | конвертер signed → unsigned 8-бит I/Q для пайплайна с `hackrf_transfer` |
+| `src/tools/iq_shift.c` | **новый** | конвертер signed → unsigned с offset tuning: DC-блокировка + обратный сдвиг частоты (та же DSP, что и в нативном входе) |
+| `src/tools/hackrf_feed.sh` | **новый** | готовый пайплайн `hackrf_transfer \| iq_shift \| dump1090 --ifile -`; сдвиг гетеродина — переменной `OFFSET` |
+
+Исходники живут в `src/` (`src/cpp/` — обёртка, `src/tools/` — утилиты и тесты), документация — в `doc/` (`README-EN.md` — оригинальный английский README, `TODO` оригинала); `gmap.html`, `LICENSE`, `testfiles/` и `README.md` остались в корне, как в оригинальном репозитории.
 
 </details>
 
@@ -759,7 +794,7 @@ Mode S передаётся на 1090 МГц. Самая дешёвая рабо
 Оригинальный dump1090 написан Salvatore Sanfilippo
 `<antirez@gmail.com>` и участниками проекта (см. историю коммитов);
 лицензия — BSD, три пункта (см. [LICENSE](LICENSE)). Оригинальный
-английский README сохранён как [README-EN.md](README-EN.md).
+английский README сохранён как [doc/README-EN.md](doc/README-EN.md).
 
 Дополнения этого форка (ASTERIX Cat 021/023/247, вход HackRF, C++ wrapper,
 тесты) — по мотивам Eurocontrol ASTERIX Part 12/16/20 и документации
@@ -772,16 +807,16 @@ HackRF. Форк такой же хоббийный, как и оригинал:
 ### 12.1 Базовый приём с RTL-SDR
 
 ```sh
-./dump1090                 # приём с первого RTL-устройства, печать сообщений
-./dump1090 --raw           # только hex-значения сообщений
-./dump1090 --interactive   # обновляемый список бортов на экране
-./dump1090 --interactive --metric --interactive-rows 30
+./build/dump1090                 # приём с первого RTL-устройства, печать сообщений
+./build/dump1090 --raw           # только hex-значения сообщений
+./build/dump1090 --interactive   # обновляемый список бортов на экране
+./build/dump1090 --interactive --metric --interactive-rows 30
 ```
 
 ### 12.2 Карта в браузере
 
 ```sh
-./dump1090 --net           # или --interactive --net
+./build/dump1090 --net           # или --interactive --net
 # затем откройте http://localhost:8080
 ```
 
@@ -791,7 +826,7 @@ HackRF. Форк такой же хоббийный, как и оригинал:
 ### 12.3 ASTERIX на коллектор (unicast)
 
 ```sh
-./dump1090 --net --interactive \
+./build/dump1090 --net --interactive \
     --asterix-out 10.1.2.3:61021 --asterix-sac 0 --asterix-sic 1
 ```
 
@@ -803,7 +838,7 @@ HackRF. Форк такой же хоббийный, как и оригинал:
 ### 12.4 ASTERIX в multicast
 
 ```sh
-./dump1090 --net --interactive \
+./build/dump1090 --net --interactive \
     --asterix-out 239.192.1.21:61021 --asterix-ttl 1
 ```
 
@@ -817,7 +852,7 @@ HackRF. Форк такой же хоббийный, как и оригинал:
 работает от данных, которые ему подают по TCP 30001, и раздаёт ASTERIX:
 
 ```sh
-./dump1090 --net-only --quiet --asterix-out 127.0.0.1:61021
+./build/dump1090 --net-only --quiet --asterix-out 127.0.0.1:61021
 ```
 
 Питание — любым способом из 12.6.
@@ -840,7 +875,7 @@ nc remote-dump1090.example.net 30002 | nc localhost 30001
 встроенный генератор теста:
 
 ```sh
-python3 tools/asterix_test.py --feed-only
+python3 src/tools/asterix_test.py --feed-only
 ```
 
 Всё принятое через 30001 обрабатывается как обычный трафик с приёмника и
@@ -849,7 +884,7 @@ python3 tools/asterix_test.py --feed-only
 ### 12.7 Приём с HackRF One и PortaPack
 
 ```sh
-./dump1090 --device-type hackrf --interactive --net \
+./build/dump1090 --device-type hackrf --interactive --net \
     --hackrf-lna 32 --hackrf-vga 30 \
     --asterix-out 127.0.0.1:61021
 ```
@@ -865,21 +900,21 @@ PortaPack сначала переведите в режим HackRF: прилож
 ### 12.8 Пайплайн hackrf_transfer без пересборки
 
 ```sh
-make iq_shift s8tou8
+cmake --build build   # соберёт всё, включая iq_shift и s8tou8
 
 # готовый пайплайн (параметры — переменными окружения):
-LNA=40 VGA=20 tools/hackrf_feed.sh --interactive --net \
+LNA=40 VGA=20 src/tools/hackrf_feed.sh --interactive --net \
     --asterix-out 127.0.0.1:61021
 
 # то же вручную:
 hackrf_transfer -r - -f 1090500000 -s 2000000 -a 0 -l 40 -g 20 -p 0 \
-    | ./iq_shift --shift 500000 \
-    | ./dump1090 --ifile - --net --interactive --asterix-out 127.0.0.1:61021
+    | ./build/iq_shift --shift 500000 \
+    | ./build/dump1090 --ifile - --net --interactive --asterix-out 127.0.0.1:61021
 ```
 
 Старое поведение (гетеродин ровно на 1090 МГц, только конвертация
-signed → unsigned): `OFFSET=0 tools/hackrf_feed.sh ...` или
-`hackrf_transfer ... -f 1090000000 ... | ./s8tou8 | ./dump1090 --ifile -`.
+signed → unsigned): `OFFSET=0 src/tools/hackrf_feed.sh ...` или
+`hackrf_transfer ... -f 1090000000 ... | ./build/s8tou8 | ./build/dump1090 --ifile -`.
 
 ### 12.9 Записи IQ: приём из файла и stdin
 
@@ -888,35 +923,36 @@ signed → unsigned): `OFFSET=0 tools/hackrf_feed.sh ...` или
 
 ```sh
 rtl_sdr -f 1090000000 -s 2000000 -g 50 capture.u8
-./dump1090 --ifile capture.u8 --stats      # статистика вместо печати
+./build/dump1090 --ifile capture.u8 --stats      # статистика вместо печати
 
-./dump1090 --ifile testfiles/modes1.bin    # короткий образец из комплекта
-./dump1090 --ifile capture.u8 --loop       # по кругу (демонстрация)
-cat capture.u8 | ./dump1090 --ifile -      # из stdin
+./build/dump1090 --ifile testfiles/modes1.bin    # короткий образец из комплекта
+./build/dump1090 --ifile capture.u8 --loop       # по кругу (демонстрация)
+cat capture.u8 | ./build/dump1090 --ifile -      # из stdin
 
-cat big.u8 | ./dump1090 --snip 25 > small.u8   # вырезать тишину из записи
+cat big.u8 | ./build/dump1090 --snip 25 > small.u8   # вырезать тишину из записи
 ```
 
 ### 12.10 Проверка без приёмника
 
 ```sh
-make NOHW=1
-python3 tools/asterix_test.py          # E2E: DF17 → ASTERIX по UDP, ALL CHECKS PASSED
-python3 tools/asterix_test.py --capture /tmp/asterix.pcap   # + захват для Wireshark
-make NOHW=1 dump1090pp
-python3 tools/adsb_iq_test.py          # полный радиотракт: IQ → демодуляция → ASTERIX
+cmake -B build -DNOHW=ON
+cmake --build build
+python3 src/tools/asterix_test.py          # E2E: DF17 → ASTERIX по UDP, ALL CHECKS PASSED
+python3 src/tools/asterix_test.py --capture /tmp/asterix.pcap   # + захват для Wireshark
+python3 src/tools/adsb_iq_test.py          # полный радиотракт: IQ → демодуляция → ASTERIX
+ctest --test-dir build                     # или оба теста разом через CTest
 ```
 
 ### 12.11 C++ wrapper: запуск и проверка
 
 ```sh
-make libdump1090.a dump1090pp
+cmake --build build --target dump1090pp
 
-./dump1090pp --device                      # RTL-SDR (если есть)
-./dump1090pp --hackrf --lna 32 --vga 30 --offset 500000   # HackRF
-./dump1090pp --ifile capture.u8            # воспроизведение записи
-./dump1090pp 30 --asterix-out 127.0.0.1:61021   # net-only, снять 30 с
-python3 tools/asterix_test.py --feed-only   # и подать синтетический поток
+./build/dump1090pp --device                      # RTL-SDR (если есть)
+./build/dump1090pp --hackrf --lna 32 --vga 30 --offset 500000   # HackRF
+./build/dump1090pp --ifile capture.u8            # воспроизведение записи
+./build/dump1090pp 30 --asterix-out 127.0.0.1:61021   # net-only, снять 30 с
+python3 src/tools/asterix_test.py --feed-only   # и подать синтетический поток
 ```
 
 Демо печатает список бортов (`-- tracked aircraft: N`) и читаемое
@@ -939,13 +975,13 @@ while True:
 ```
 
 Полный разбор (позиция, эшелон, скорость, позывной) см. в
-`tools/asterix_test.py` (функции `parse_cat21`, `parse_cat23`,
-`parse_cat247`) и в `cpp/dump1090pp_example.cpp`.
+`src/tools/asterix_test.py` (функции `parse_cat21`, `parse_cat23`,
+`parse_cat247`) и в `src/cpp/dump1090pp_example.cpp`.
 
 ### 12.13 Просмотр потока в Wireshark
 
 ```sh
-python3 tools/asterix_test.py --capture /tmp/asterix_capture.pcap
+python3 src/tools/asterix_test.py --capture /tmp/asterix_capture.pcap
 wireshark /tmp/asterix_capture.pcap
 ```
 

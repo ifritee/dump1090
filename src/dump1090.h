@@ -2,7 +2,7 @@
  *
  * This header was extracted from dump1090.c as part of the ASTERIX fork
  * (see asterix.c) so that the ASTERIX output module and the C++ wrapper
- * (cpp/dump1090pp.*) can access the decoder state.  The structures are
+ * (src/cpp/dump1090pp.*) can access the decoder state.  The structures are
  * exactly the ones dump1090.c uses internally.
  *
  * Copyright (C) 2012 by Salvatore Sanfilippo <antirez@gmail.com>
@@ -40,7 +40,8 @@
 #include <pthread.h>
 #include "anet.h"
 
-/* When NO_RTLSDR is defined (make NOHW=1) the program is built without
+/* When NO_RTLSDR is defined (CMake -DNOHW=ON, or the automatic fallback
+ * when librtlsdr is not found) the program is built without
  * librtlsdr.  It still fully supports --net-only, --ifile and every
  * network/ASTERIX feature; it simply cannot open a local RTLSDR device. */
 #ifdef NO_RTLSDR
@@ -311,7 +312,7 @@ struct errorinfo {
 
 /* ============================ C embedding API ============================
  * These functions allow running the decoder inside another program
- * (see the C++ wrapper in cpp/dump1090pp.*). */
+ * (see the C++ wrapper in src/cpp/dump1090pp.*). */
 
 /* Run the whole decoder (everything main() does after option parsing).
  * Returns when dump1090RequestExit() is called or the input ends.

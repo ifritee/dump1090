@@ -40,13 +40,17 @@ Runs performed:
                                            DSP is disabled)
 
 Usage:
-    python3 tools/adsb_iq_test.py [--keep]
+    python3 src/tools/adsb_iq_test.py [--keep]
+
+The built binaries are looked up in the CMake build tree (build/, or the
+DUMP1090_BIN_DIR environment variable) and then in $PATH.
 """
 
 import argparse
 import math
 import os
 import random
+import shlex
 import socket
 import subprocess
 import sys
@@ -55,7 +59,13 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from asterix_test import (AC1, AC2, build_aircraft_messages, parse_cat21,
-                          collect_udp)
+                          collect_udp, find_binary)
+
+DUMP1090 = find_binary("dump1090")
+DUMP1090PP = find_binary("dump1090pp")
+S8TOU8 = find_binary("s8tou8")
+IQ_SHIFT = find_binary("iq_shift")
+q = shlex.quote
 
 RATE = 2_000_000        # MODES_DEFAULT_RATE; 1 I/Q pair == 0.5 us.
 CENTER = 127            # dump1090 unsigned-sample centre.
@@ -247,7 +257,7 @@ def main():
     #  including the ASTERIX output, exactly like in the original dump1090)
     port = 61031
     rc, out, err, recv = run_and_collect(
-        ["./dump1090", "--ifile", U8_FILE, "--quiet",
+        [DUMP1090, "--ifile", U8_FILE, "--quiet",
          "--asterix-out", f"127.0.0.1:{port}"], port)
     print(f"\nrun 1: --ifile capture.u8  (rc={rc}, "
           f"{len(recv)} UDP datagrams)")
@@ -257,7 +267,7 @@ def main():
     port = 61032
     rc, out, err, recv = run_and_collect(
         ["sh", "-c",
-         f"./s8tou8 < {S8_FILE} | ./dump1090 --ifile - --quiet "
+         f"{q(S8TOU8)} < {S8_FILE} | {q(DUMP1090)} --ifile - --quiet "
          f"--asterix-out 127.0.0.1:{port}"], port)
     print(f"\nrun 2: s8tou8 < capture.s8 | dump1090 --ifile -  (rc={rc}, "
           f"{len(recv)} UDP datagrams)")
@@ -266,7 +276,7 @@ def main():
     # ---- run 3: C++ wrapper with a file input --------------------------------
     port = 61033
     rc, out, err, recv = run_and_collect(
-        ["./dump1090pp", "--ifile", U8_FILE, "--no-net", "10",
+        [DUMP1090PP, "--ifile", U8_FILE, "--no-net", "10",
          "--asterix-out", f"127.0.0.1:{port}",
          "--net-ri-port", "31001", "--net-ro-port", "31002",
          "--net-sbs-port", "31003", "--net-http-port", "31080"], port)
@@ -280,7 +290,7 @@ def main():
         print("--- dump1090pp stdout ---\n" + out + "\n" + err)
 
     # ---- run 4: --device-type hackrf without a device ------------------------
-    proc = subprocess.run(["./dump1090", "--device-type", "hackrf", "--quiet"],
+    proc = subprocess.run([DUMP1090, "--device-type", "hackrf", "--quiet"],
                           capture_output=True, timeout=20)
     err = proc.stderr.decode(errors="replace")
     ok = proc.returncode == 1 and "HackRF" in err
@@ -294,7 +304,7 @@ def main():
         print("  (stderr: " + err.strip().splitlines()[0] + ")")
 
     # ---- run 5: CLI rejects unknown device types ------------------------------
-    proc = subprocess.run(["./dump1090", "--device-type", "bogus"],
+    proc = subprocess.run([DUMP1090, "--device-type", "bogus"],
                           capture_output=True, timeout=20)
     err = proc.stderr.decode(errors="replace")
     ok = proc.returncode == 1 and "Unknown device type" in err
@@ -308,8 +318,8 @@ def main():
     port = 61034
     rc, out, err, recv = run_and_collect(
         ["sh", "-c",
-         f"./iq_shift --shift 500000 < {OFF_S8_FILE} | "
-         f"./dump1090 --ifile - --quiet --asterix-out 127.0.0.1:{port}"],
+         f"{q(IQ_SHIFT)} --shift 500000 < {OFF_S8_FILE} | "
+         f"{q(DUMP1090)} --ifile - --quiet --asterix-out 127.0.0.1:{port}"],
         port)
     print(f"\nrun 6: iq_shift --shift 500000 < offset.s8 | dump1090 --ifile -"
           f"  (rc={rc}, {len(recv)} UDP datagrams)")
@@ -319,8 +329,8 @@ def main():
     port = 61035
     rc, out, err, recv = run_and_collect(
         ["sh", "-c",
-         f"./s8tou8 < {OFF_S8_FILE} | "
-         f"./dump1090 --ifile - --quiet --asterix-out 127.0.0.1:{port}"],
+         f"{q(S8TOU8)} < {OFF_S8_FILE} | "
+         f"{q(DUMP1090)} --ifile - --quiet --asterix-out 127.0.0.1:{port}"],
         port)
     cat21 = sum(1 for _, data in recv if data[0] == 21)
     print(f"\nrun 7: s8tou8 < offset.s8, no correction  (rc={rc}, "
@@ -335,8 +345,8 @@ def main():
     # ---- run 8: iq_shift with the DSP disabled is a plain converter ----------
     proc = subprocess.run(
         ["sh", "-c",
-         f"./s8tou8 < {S8_FILE} > /tmp/adsb_iq_test_a.u8 && "
-         f"./iq_shift --shift 0 --no-dc < {S8_FILE} "
+         f"{q(S8TOU8)} < {S8_FILE} > /tmp/adsb_iq_test_a.u8 && "
+         f"{q(IQ_SHIFT)} --shift 0 --no-dc < {S8_FILE} "
          "> /tmp/adsb_iq_test_b.u8 && "
          "cmp /tmp/adsb_iq_test_a.u8 /tmp/adsb_iq_test_b.u8"],
         capture_output=True, timeout=60)

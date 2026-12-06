@@ -14,11 +14,11 @@
 # HackRF application on the PortaPack, then replug the USB cable).
 #
 # Usage:
-#   tools/hackrf_feed.sh [-- extra dump1090 options...]
+#   src/tools/hackrf_feed.sh [-- extra dump1090 options...]
 #
 # Tune the receiver with environment variables, e.g.:
-#   LNA=40 VGA=20 AMP=1 tools/hackrf_feed.sh
-#   OFFSET=0 tools/hackrf_feed.sh     # old behaviour: LO exactly on 1090 MHz
+#   LNA=40 VGA=20 AMP=1 src/tools/hackrf_feed.sh
+#   OFFSET=0 src/tools/hackrf_feed.sh   # old behaviour: LO exactly on 1090 MHz
 #
 # LNA    : IF gain  0-40 dB, 8 dB steps   (default 32)
 # VGA    : BB gain  0-62 dB, 2 dB steps   (default 30)
@@ -37,7 +37,23 @@ FREQ=${FREQ:-1090000000}
 RATE=${RATE:-2000000}
 OFFSET=${OFFSET:-500000}
 
-DIR=$(dirname "$0")
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# Locate the built iq_shift / dump1090: an out-of-source CMake build puts
+# them into build/ at the top of the source tree; in-source builds (and the
+# old in-root make builds) leave them next to this script's parent; the
+# last resort is $PATH.
+find_bin() {
+    for c in "$DIR/../../build/$1" "$DIR/../../$1" "$DIR/$1" "$1"; do
+        if [ -x "$c" ]; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    printf '%s\n' "$1"
+}
+IQ_SHIFT=$(find_bin iq_shift)
+DUMP1090=$(find_bin dump1090)
 
 echo "hackrf_feed: HackRF -> iq_shift -> dump1090 (--ifile -)" >&2
 echo "  LNA=${LNA} dB  VGA=${VGA} dB  amp=${AMP}  LO=$((FREQ+OFFSET)) Hz" \
@@ -46,5 +62,5 @@ echo "  offset tuning ${OFFSET} Hz (DC spike kept off the signal," \
      "shifted back digitally)" >&2
 
 hackrf_transfer -r - -f $((FREQ+OFFSET)) -s "$RATE" -a "$AMP" -l "$LNA" -g "$VGA" -p 0 \
-    | "$DIR/../iq_shift" --rate "$RATE" --shift "$OFFSET" \
-    | "$DIR/../dump1090" --ifile - --net "$@"
+    | "$IQ_SHIFT" --rate "$RATE" --shift "$OFFSET" \
+    | "$DUMP1090" --ifile - --net "$@"

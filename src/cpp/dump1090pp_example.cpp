@@ -15,7 +15,7 @@
  *   ./dump1090pp [options] 30 &    net-only mode (default): feed Mode S
  *                                  messages to the raw input TCP port
  *                                  30001, one "*HEX;" per line, e.g. with
- *                                  tools/asterix_test.py --feed-only
+ *                                  src/tools/asterix_test.py --feed-only
  *
  * See --help for the full option list.
  *
@@ -242,7 +242,7 @@ static void usage(void) {
     "  ./dump1090pp --hackrf --asterix-out 127.0.0.1:61021\n"
     "  ./dump1090pp --device --asterix-out 127.0.0.1:61021\n"
     "  ./dump1090pp 60 &\n"
-    "     python3 tools/asterix_test.py --feed-only   # feed TCP port 30001\n");
+    "     python3 src/tools/asterix_test.py --feed-only   # feed TCP port 30001\n");
 }
 
 int main(int argc, char** argv) {
@@ -398,7 +398,7 @@ int main(int argc, char** argv) {
         std::printf("TCP raw input port %d, one Mode S message '*HEX;' "
                     "per line\n", cfg.net_ri_port);
     if (cfg.net_only) {
-        std::printf("  feed it e.g. with: python3 tools/asterix_test.py "
+        std::printf("  feed it e.g. with: python3 src/tools/asterix_test.py "
                     "--feed-only\n");
         std::printf("             or:    echo '*8D40621D58C804...;' | nc "
                     "127.0.0.1 %d\n", cfg.net_ri_port);

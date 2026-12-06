@@ -1,7 +1,7 @@
 This is the original English README of [dump1090](https://github.com/antirez/dump1090)
 by Salvatore Sanfilippo, kept for reference. The main README of this fork
 (ASTERIX Cat 021/023/247 output, HackRF One / PortaPack input, C++ wrapper)
-is in Russian: [README.md](README.md).
+is in Russian: [README.md](../README.md).
 
 ---
 

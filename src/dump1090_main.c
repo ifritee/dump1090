@@ -2,7 +2,7 @@
  *
  * Split out of dump1090.c so that the decoder core (dump1090.o, anet.o,
  * asterix.o -> libdump1090.a) can be linked into other programs -- see
- * the C++ wrapper in cpp/ -- without pulling in a second main().
+ * the C++ wrapper in src/cpp/ -- without pulling in a second main().
  *
  * Copyright (C) 2012 by Salvatore Sanfilippo <antirez@gmail.com>
  * All rights reserved.

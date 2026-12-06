@@ -21,8 +21,8 @@
  * HackRF documentation recommends; --hackrf-offset 0 disables it and
  * tunes the LO directly on the signal.
  *
- * The code is compiled only when the Makefile finds libhackrf
- * (-DHAVE_HACKRF; disable with NOHACKRF=1).  Selected with
+ * The code is compiled only when CMake finds the libhackrf development
+ * files (-DHAVE_HACKRF; disable with -DNOHACKRF=ON).  Selected with
  * --device-type hackrf, or by the automatic selection when no RTLSDR
  * dongle is present.  Gains: the HackRF LNA (IF) gain takes 0-40 dB in
  * 8 dB steps and the baseband (VGA) gain 0-62 dB in 2 dB steps; start

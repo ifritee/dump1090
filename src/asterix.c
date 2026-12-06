@@ -580,7 +580,11 @@ static void asterixSendCat23StationStatus(void) {
     /* I023/100 Ground Station Status, two subfields:
      * byte 1: NOGO=0, ODP=0, OXT=0, MSC=0, TSV=1 (no external time
      *         source is used -- see the documentation), SPO=0, RN=0, FX=1
-     * byte 2: GSSP = reporting period in seconds (1..127). */
+     * byte 2: GSSP = reporting period in seconds (7 bits, 1..127),
+     *         bit 0 = FX, always 0 (no further extension).  GSSP
+     *         occupies bits 7..1 of the byte: it must be shifted left
+     *         by one, otherwise an odd period would set FX and the
+     *         record would be rejected as malformed. */
     astSetFrn(&r, 5);
     {
         int gssp = Modes.asterix_cat23_interval;

@@ -15,9 +15,12 @@ received on UDP (--asterix-out):
 It also writes a Wireshark-compatible pcap of the ASTERIX UDP stream.
 
 Usage:
-    python3 tools/asterix_test.py              # full test (runs ./dump1090)
-    python3 tools/asterix_test.py --feed-only   # only feed TCP port 30001
-                                                # (e.g. for ./dump1090pp)
+    python3 src/tools/asterix_test.py              # full test (runs ./dump1090)
+    python3 src/tools/asterix_test.py --feed-only   # only feed TCP port 30001
+                                                    # (e.g. for ./dump1090pp)
+
+The dump1090 binary is looked up in the CMake build tree (build/, or the
+DUMP1090_BIN_DIR environment variable) and then in $PATH.
 """
 
 import argparse
@@ -29,6 +32,27 @@ import subprocess
 import sys
 import threading
 import time
+
+
+def find_binary(name):
+    """Locate a built binary (CMake builds put it in build/).
+
+    Search order: $DUMP1090_BIN_DIR/name, ./name, build/name and
+    ../build/name -- covering runs from the repository root, from the
+    build directory and through ctest -- then $PATH.
+    """
+    candidates = []
+    env_dir = os.environ.get("DUMP1090_BIN_DIR")
+    if env_dir:
+        candidates.append(os.path.join(env_dir, name))
+    candidates += [os.path.join(d, name) for d in (".", "build", "../build")]
+    for path in candidates:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return os.path.abspath(path)
+    return name    # Not found: let the shell search $PATH.
+
+
+DUMP1090 = find_binary("dump1090")
 
 # ============================== Mode S crafting ==============================
 
@@ -345,12 +369,20 @@ def parse_cat23(block):
                 out["tod"] = int.from_bytes(block[p:p + 3], "big")
                 p += 3
             elif frn == 5:   # 100 station status
-                out["nogo"] = block[p]
-                out["gssp"] = block[p + 1]
+                out["gss"] = block[p]
+                assert block[p] & 1 == 1, \
+                    "I023/100: first byte must have FX=1 (second part present)"
+                out["gssp"] = block[p + 1] >> 1
+                assert block[p + 1] & 1 == 0, \
+                    "I023/100: second byte must have FX=0 (no further extension)"
                 p += 2
             elif frn == 6:   # 101 service configuration
+                assert block[p + 1] & 1 == 0, \
+                    "I023/101: second byte must have FX=0"
                 p += 2
             elif frn == 8:   # 110 service status
+                assert block[p] & 1 == 0, \
+                    "I023/110: byte must have FX=0"
                 out["stat"] = (block[p] >> 1) & 7
                 p += 1
             else:
@@ -486,7 +518,7 @@ def main():
     udp_sock.bind(("127.0.0.1", args.listen))
 
     dump_proc = subprocess.Popen(
-        ["./dump1090", "--net-only", "--quiet",
+        [DUMP1090, "--net-only", "--quiet",
          "--asterix-out", f"127.0.0.1:{args.listen}",
          "--asterix-sac", "0", "--asterix-sic", "1",
          "--asterix-cat23", "1", "--asterix-cat247", "2"],

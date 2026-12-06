@@ -8,3 +8,10 @@ testfiles/*.bin
 misc
 frames.js
 .*.swp
+# CMake (out-of-source builds live in build*/, in-source builds leave these)
+build*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/

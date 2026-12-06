@@ -58,7 +58,7 @@ struct errorinfo bitErrorTable[NERRORINFO];
 
 /* ============================= C embedding API =============================
  * These functions let another program run the decoder inside a thread;
- * the C++ wrapper in cpp/ uses them. */
+ * the C++ wrapper in src/cpp/ uses them. */
 
 static dump1090_loop_hook_t modesLoopHook = NULL;
 static void *modesLoopHookContext = NULL;
@@ -191,7 +191,7 @@ void modesInit(void) {
 /* =============================== RTLSDR handling ========================== */
 
 /* Returns 0 on success, -1 on failure (no device / cannot open it).
- * Note: does not call exit() so that library users (see cpp/) keep
+ * Note: does not call exit() so that library users (see src/cpp/) keep
  * running their own process. */
 int modesInitRTLSDR(void) {
     int j;
@@ -280,7 +280,8 @@ int modesInitInput(void) {
     if (type == MODES_DEVICE_HACKRF)
         fprintf(stderr, "This build of dump1090 has no HackRF support "
                         "(compiled without libhackrf). Install libhackrf-dev "
-                        "and rebuild, or remove NOHACKRF=1.\n");
+                        "and rebuild (do not pass -DNOHACKRF=ON), see the "
+                        "CMake output.\n");
 #endif
     fprintf(stderr, "No usable input receiver: connect an RTLSDR dongle or "
                     "a HackRF / PortaPack, or use --net-only / --ifile.\n");
@@ -2170,7 +2171,7 @@ struct modesNetService modesNetServices[MODES_NET_SERVICES_NUM] = {
 /* Networking "stack" initialization.
  * Returns 0 on success, -1 on failure (e.g. a listening port is already
  * in use by another process).  Note: does not call exit() so that library
- * users (see cpp/) keep running their own process. */
+ * users (see src/cpp/) keep running their own process. */
 int modesInitNet(void) {
     int j;
 

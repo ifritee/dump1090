@@ -1,10 +1,10 @@
 /* hackrf_rx.h -- optional HackRF One / PortaPack input (libhackrf).
  *
- * The input is implemented in hackrf_rx.c and compiled in only when the
- * Makefile finds the libhackrf development files (-DHAVE_HACKRF).  It is
+ * The input is implemented in hackrf_rx.c and compiled in only when CMake
+ * finds the libhackrf development files (-DHAVE_HACKRF).  It is
  * selected at runtime with --device-type hackrf (see dump1090.c), with
  * the gain options --hackrf-lna, --hackrf-vga and --hackrf-amp; the C++
- * wrapper exposes the same knobs in its Config (cpp/dump1090pp.hpp).
+ * wrapper exposes the same knobs in its Config (src/cpp/dump1090pp.hpp).
  *
  * The HackRF streams exactly like an RTLSDR from the decoder point of
  * view: 2 Msamples/s of 8-bit interleaved I/Q centred on 1090 MHz.  The
